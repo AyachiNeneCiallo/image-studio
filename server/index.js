@@ -472,6 +472,7 @@ async function handleRequest(req, res) {
         negative,
         lora,
         loraStr,
+        loras,
         width,
         height,
         steps,
@@ -510,8 +511,25 @@ async function handleRequest(req, res) {
       if (extraPrompt !== undefined) opts.extraPrompt = extraPrompt;
       if (negative !== undefined && String(negative).trim()) opts.negative = negative;
       else if (model.negative) opts.negative = model.negative;
-      if (lora !== undefined) opts.lora = lora;
-      if (loraStr !== undefined) opts.loraStr = Number(loraStr);
+      // LoRA：优先用 loras 数组（主 LoRA + 附加 LoRA 串联），兼容旧的单 lora
+      if (Array.isArray(loras) && loras.length) {
+        const chain = loras
+          .slice(0, 6)
+          .map((x) => {
+            const name = typeof x === 'string' ? x : x?.name;
+            const raw = typeof x === 'string' ? loraStr : (x?.strength ?? x?.str);
+            const strength = Number(raw);
+            return { name: String(name || '').trim(), strength: Number.isFinite(strength) ? strength : 0.8 };
+          })
+          .filter((x) => x.name && x.name !== '不使用');
+        if (chain.length) {
+          opts.loras = chain;
+          console.log(`[generate] LoRA 串联 ${chain.length} 个：${chain.map((x) => `${x.name}@${x.strength}`).join(' + ')}`);
+        }
+      } else {
+        if (lora !== undefined) opts.lora = lora;
+        if (loraStr !== undefined) opts.loraStr = Number(loraStr);
+      }
       if (width !== undefined) opts.width = Number(width);
       if (height !== undefined) opts.height = Number(height);
       if (steps !== undefined) opts.steps = Number(steps);
