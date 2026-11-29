@@ -489,6 +489,17 @@
         <input type="number" id="loraStr" value="0.8" min="0" max="1.5" step="0.05">
       </div>
     </div>
+
+    <div class="field" style="margin-top: 14px;">
+      <label>附加 LoRA（串联，可多个）</label>
+      <div id="extraLoraList"></div>
+      <div class="btn-row" style="margin-top: 4px;">
+        <button id="btnAddExtraLora" type="button" style="background:#f1f5f9; color:#1d4ed8; border:1px solid #bfdbfe;">+ 添加一个 LoRA</button>
+      </div>
+      <div style="margin-top: 6px; font-size: 0.78rem; color: #94a3b8;">
+        主 LoRA → 附加 LoRA 依次串联，用于画风 LoRA、细节补丁等；画风一般 0.4~0.7，别和主 LoRA 抢权重
+      </div>
+    </div>
     <div class="btn-row" style="margin-top: 16px;">
       <button id="btnLoraUpload">安装 LoRA 文件…</button>
       <button id="btnLoraRefresh">刷新列表</button>
@@ -705,6 +716,7 @@
     if (!pos) { log('请输入正面提示词'); return; }
     const lora = document.getElementById('loraSelect').value;
     const loraStr = Number(document.getElementById('loraStr').value || 0.8);
+    const loraChain = collectLoraChain();
     const modelKey = document.getElementById('modelSelect').value;
     const body = {
       model: modelKey,
@@ -719,9 +731,13 @@
       hiresScale: 1.5,
       maxBatch: 2,
       lora: lora || undefined,
-      loraStr: lora ? loraStr : undefined
+      loraStr: lora ? loraStr : undefined,
+      loras: loraChain.length ? loraChain : undefined
     };
-    log(`生图中：${body.count} 张，${body.width}×${body.height}，高清：${body.hiresFix}${lora ? `，LoRA：${lora}@${loraStr}` : ''}`);
+    const loraText = loraChain.length
+      ? '，LoRA：' + loraChain.map((x) => `${x.name}@${x.strength}`).join(' + ')
+      : '';
+    log(`生图中：${body.count} 张，${body.width}×${body.height}，高清：${body.hiresFix}${loraText}`);
     const btnCancel = document.getElementById('btnCancel');
     const cancelOrig = btnCancel.textContent;
     document.getElementById('btnGenerate').classList.add('hidden');
@@ -778,8 +794,63 @@
   const loraSelect = document.getElementById('loraSelect');
   const loraHint = document.getElementById('loraHint');
   const loraFile = document.getElementById('loraFile');
+  const extraLoraList = document.getElementById('extraLoraList');
+  let installedLoras = [];
+
+  function fillExtraSelect(sel) {
+    const keep = sel.value;
+    sel.innerHTML = '<option value="">（选择 LoRA）</option>';
+    for (const l of installedLoras) {
+      const o = document.createElement('option');
+      o.value = l.name;
+      o.textContent = l.name;
+      sel.appendChild(o);
+    }
+    if (keep && installedLoras.some((l) => l.name === keep)) sel.value = keep;
+  }
+
+  function addExtraLoraRow(name = '', str = 0.6) {
+    const row = document.createElement('div');
+    row.className = 'extra-lora-row';
+    row.style.cssText = 'display:flex; gap:8px; margin-bottom:8px; align-items:center;';
+    const sel = document.createElement('select');
+    sel.className = 'extra-lora-name';
+    sel.style.flex = '1';
+    fillExtraSelect(sel);
+    const inp = document.createElement('input');
+    inp.type = 'number';
+    inp.className = 'extra-lora-str';
+    inp.value = str;
+    inp.min = 0; inp.max = 1.5; inp.step = 0.05;
+    inp.style.width = '90px';
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.textContent = '删除';
+    del.className = 'danger';
+    del.style.padding = '6px 10px';
+    del.onclick = () => row.remove();
+    row.append(sel, inp, del);
+    extraLoraList.appendChild(row);
+    if (name) sel.value = name;
+  }
+
+  function collectLoraChain() {
+    const main = loraSelect.value;
+    const mainStr = Number(document.getElementById('loraStr').value || 0.8);
+    const chain = [];
+    if (main) chain.push({ name: main, strength: mainStr });
+    for (const row of extraLoraList.querySelectorAll('.extra-lora-row')) {
+      const name = row.querySelector('.extra-lora-name').value;
+      const strength = Number(row.querySelector('.extra-lora-str').value || 0.6);
+      if (name) chain.push({ name, strength });
+    }
+    return chain;
+  }
+
+  document.getElementById('btnAddExtraLora').onclick = () => addExtraLoraRow();
 
   function renderLoras(loras) {
+    installedLoras = loras;
     const keep = loraSelect.value;
     loraSelect.innerHTML = '<option value="">（不使用 LoRA）</option>';
     for (const l of loras) {
@@ -789,6 +860,8 @@
       loraSelect.appendChild(opt);
     }
     if (keep && loras.some((l) => l.name === keep)) loraSelect.value = keep;
+    // 同步刷新附加 LoRA 的下拉框
+    for (const sel of extraLoraList.querySelectorAll('.extra-lora-name')) fillExtraSelect(sel);
     loraHint.textContent = loras.length ? `已安装 ${loras.length} 个 LoRA` : '还没有安装 LoRA，点「安装 LoRA 文件…」上传 .safetensors';
   }
 
@@ -1110,6 +1183,8 @@
     ['LoRA 安装与加载', `1. 「LoRA 管理」→「安装 LoRA 文件…」选 .safetensors
 2. 上传完自动出现在下拉里
 3. 选权重 0~1.5，生图时自动挂载，不用改提示词
+串联：点「附加 LoRA」的「+ 添加一个 LoRA」，可再挂画风 LoRA / 细节补丁
+（按 主 LoRA → 附加 的顺序串起来，画风一般 0.4~0.7）
 也可以手动放进 ComfyUI\\ComfyUI\\models\\loras 后点「刷新列表」。`],
     ['角色提示词', `右侧「角色提示词」面板：
 1. 先选 LoRA
