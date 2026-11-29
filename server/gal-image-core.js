@@ -575,7 +575,7 @@ export function buildLoaderNodes({ ckpt, unet, clip, clipType, vae, vaeName } = 
  */
 async function generateImageInner(opts = {}, genId = 0) {
   const {
-    prompt = DEFAULT_POSITIVE_PROMPT, extraPrompt = '', negative, lora, loraStr = DEFAULT_LORA_STRENGTH,
+    prompt = DEFAULT_POSITIVE_PROMPT, extraPrompt = '', negative, lora, loras, loraStr = DEFAULT_LORA_STRENGTH,
     width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT,
     steps = DEFAULT_STEPS, cfg = DEFAULT_CFG,
     sampler = DEFAULT_SAMPLER, scheduler = DEFAULT_SCHEDULER,
@@ -684,14 +684,33 @@ async function generateImageInner(opts = {}, genId = 0) {
   let vaeOut = loaders.vaeOut;
   let nodeIdx = loaders.nodeIdx;
 
-  if (lora) {
+  // LoRA 串联：主 LoRA（角色）+ 若干附加 LoRA（画风、细节补丁等），依次接在 MODEL/CLIP 后面。
+  // 前端传 loras: [{ name, strength }]，兼容旧的单 lora/loraStr。
+  const loraChain = [];
+  if (Array.isArray(loras) && loras.length) {
+    for (const item of loras) {
+      const name = typeof item === 'string' ? item : item?.name;
+      if (!name || name === '不使用') continue;
+      const raw = typeof item === 'string' ? loraStr : (item?.strength ?? item?.str ?? loraStr);
+      const strength = Number(raw);
+      loraChain.push({ name: String(name), strength: Number.isFinite(strength) ? strength : DEFAULT_LORA_STRENGTH });
+    }
+  } else if (lora) {
+    const strength = Number(loraStr);
+    loraChain.push({ name: String(lora), strength: Number.isFinite(strength) ? strength : DEFAULT_LORA_STRENGTH });
+  }
+  if (loraChain.length) {
+    console.log(`[image] LoRA 链（${loraChain.length}）：${loraChain.map((x) => `${x.name}@${x.strength}`).join(' → ')}`);
+  }
+
+  for (const item of loraChain) {
     promptObj[String(nodeIdx)] = {
       inputs: {
         model: modelOut,
         clip: clipOut,
-        lora_name: lora,
-        strength_model: Number(loraStr),
-        strength_clip: Number(loraStr)
+        lora_name: item.name,
+        strength_model: item.strength,
+        strength_clip: item.strength
       },
       class_type: 'LoraLoader'
     };
