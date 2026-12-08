@@ -12,6 +12,13 @@ import fs from 'node:fs';
 const CJK_RE = /[\u3400-\u9fff]/;
 // 颜色词（含「深红/浅蓝/粉红」这类修饰）：术语提示里优先占位，避免被长名词挤出前 8 条
 const COLOR_HINT_RE = /^(?:深|浅|淡|亮|暗|墨|酒|天)?(?:红|蓝|白|黑|黄|绿|紫|粉|棕|褐|灰|橙|青|金|银)/;
+// 「黄色」在词表里对应的是 `yellow theme`（场景标签），当颜色提示喂给模型会把
+// 画面带偏成黄调场景（实测「淡黄色的酸奶」→ `light yellow theme`）。提示时换成基础颜色。
+const COLOR_BASE_TAG = {
+  红: 'red', 蓝: 'blue', 白: 'white', 黑: 'black', 黄: 'yellow', 绿: 'green',
+  紫: 'purple', 粉: 'pink', 棕: 'brown', 褐: 'brown', 灰: 'grey', 橙: 'orange',
+  青: 'cyan', 金: 'golden', 银: 'silver'
+};
 
 /** 英文 tag 转成 ComfyUI 习惯的空格写法：white_thighhighs → white thighhighs */
 function toTagString(tag) {
@@ -168,6 +175,20 @@ export function createTagDictionary({ cfg = {}, log = () => {} } = {}) {
     return unique.length >= 2 ? { tags: unique.join(', '), words: unique.length } : null;
   }
 
+  /**
+   * 术语提示里该用哪个英文 tag。
+   * 颜色词的词表条目常是 `xxx theme`（场景色），当提示会带偏画面，统一换成基础颜色。
+   */
+  function hintTagOf(term) {
+    const tag = exact.get(term) ?? '';
+    if (COLOR_HINT_RE.test(term) && /\btheme\b/i.test(tag)) {
+      const m = String(term).match(/红|蓝|白|黑|黄|绿|紫|粉|棕|褐|灰|橙|青|金|银/);
+      const base = m ? COLOR_BASE_TAG[m[0]] : '';
+      if (base) return base;
+    }
+    return tag;
+  }
+
   /** 从句子里挑出认识的词，长词优先；返回 [{ zh, tag }]，最多 maxHints 条。 */
   function findTerms(text) {
     if (!maxHints || terms.length === 0) return [];
@@ -175,7 +196,7 @@ export function createTagDictionary({ cfg = {}, log = () => {} } = {}) {
     if (!CJK_RE.test(rest)) return [];
     const found = [];
     const push = (term) => {
-      found.push({ zh: term, tag: exact.get(term) });
+      found.push({ zh: term, tag: hintTagOf(term) });
       rest = rest.split(term).join(' ');
     };
     // 2026-11-10：颜色词优先占位（最多 4 个）。8B 模型经常漏颜色，

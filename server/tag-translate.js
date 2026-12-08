@@ -135,6 +135,26 @@ function normalizeWeights(tags) {
   return out;
 }
 
+/**
+ * 句子式 tag 归一（2026-12-08）。
+ * 长描述里模型偶发把「脸上有淡黄色的精液」翻成整句 `face has light yellow semen`
+ * （实测长句 + 多处分段时必现），这种句子 Danbooru 不认、ComfyUI 出图也会忽略。
+ * 两条确定性修复：
+ *   ① `部位 has 物体` → `物体 on 部位`（face has X → X on face）
+ *   ② semen / sperm → cum（Danbooru 规范词是 cum，原文正确结果就是 light yellow cum on face）
+ */
+const SENTENCE_HAS_RE = /^([a-z][a-z '\-]*?)\s+(?:has|have|had|is|are|was|were|with|covered in|covered with)\s+([a-z][a-z '\-]*)$/;
+const TAG_WORD_FIX = [[/\bsemen\b/g, 'cum'], [/\bsperm\b/g, 'cum']];
+
+export function fixSentenceTag(tag) {
+  let t = String(tag ?? '').trim();
+  if (!t) return t;
+  const m = t.match(SENTENCE_HAS_RE);
+  if (m) t = `${m[2]} on ${m[1]}`;
+  for (const [re, to] of TAG_WORD_FIX) t = t.replace(re, to);
+  return t.replace(/\s+/g, ' ').trim();
+}
+
 /** 把模型输出洗成规范 tag 串；不合格直接抛错。 */
 export function sanitizeTags(raw) {
   let text = String(raw ?? '').trim();
@@ -155,6 +175,11 @@ export function sanitizeTags(raw) {
     // 全角括号 / 冒号统一成半角，否则 (发色:1.2) 这类写法会被 TAG_RE 丢掉
     .map((t) => t.replace(/（/g, '(').replace(/）/g, ')').replace(/：/g, ':'))
     .map((t) => t.replace(/_/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase())
+    // 句子式输出先归一（face has X → X on face；semen/sperm → cum），再做 TAG_RE 校验
+    .map((t) => {
+      const w = t.match(WEIGHTED_RE);
+      return w ? `(${fixSentenceTag(w[1])}:${w[2]})` : fixSentenceTag(t);
+    })
     .filter((t) => TAG_RE.test(t));
 
   const weighted = normalizeWeights(tags);
@@ -183,6 +208,7 @@ const COLOR_WORDS = [
   ['灰色', 'grey'], ['橙色', 'orange'], ['青色', 'cyan']
 ];
 // 单字颜色只在后面跟「被修饰物」时才算颜色，避免「白天 / 黑历史」这类误判
+const COLOR_TAG_SET = new Set(COLOR_WORDS.map(([, tag]) => tag));
 const COLOR_CHAR = {
   红: 'red', 蓝: 'blue', 白: 'white', 黑: 'black', 黄: 'yellow', 绿: 'green',
   紫: 'purple', 粉: 'pink', 棕: 'brown', 褐: 'brown', 灰: 'grey', 橙: 'orange',
@@ -362,26 +388,101 @@ export function extractUserWeights(text) {
 /**
  * 把用户指定的权重套到 tag 上：能匹配到已有 tag（含修饰词，如 light yellow yogurt）就整条加权，
  * 匹配不到就追加 (tag:权重)。resolved 是 [{ tag, weight }]。
+ * 2026-12-08：改成「一项可以命中多个 tag」的薄封装，真正逻辑在 applyUserWeightItems。
  */
 export function applyUserWeights(tags, resolved) {
+  const items = (Array.isArray(resolved) ? resolved : [])
+    .filter((r) => r && r.tag)
+    .map((r) => ({ targets: [r.tag], weight: r.weight }));
+  return applyUserWeightItems(tags, items);
+}
+
+/**
+ * items = [{ targets: ['yogurt', 'yellow'], weight: 1.5, loc?: 'face', obj?: 'yogurt' }]
+ * 每项把**属于这个短语的 tag** 都加权：
+ *   · 先给每条候选 tag 打分 = 命中本项几个目标；只保留最高分的那批
+ *     （「脸上…酸奶」的目标集里有 face，只有 `light yellow yogurt on face` 能拿满分，
+ *      不会误挑 `…on clothes` —— 这是 2026-12-08 三个同结构短语只加权一个的根因）
+ *   · 有 loc（部位/衣物）时只认写着该部位的 tag；部位整条缺失 → 补一条组合 tag
+ *   · 同一条 tag 不会被两个短语重复认领（跨项 used 表）
+ *   · 同一内容的长短版（yogurt ⊂ light yellow yogurt）只保留长的，避免重复加权
+ *   · 一项里一个都没命中时才追加主目标（targets[0]）
+ */
+export function applyUserWeightItems(tags, items) {
   const list = String(tags ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (list.length === 0 || !Array.isArray(resolved) || resolved.length === 0) return list.join(', ');
-  const isWeighted = (t) => /^\(.+:\s*[0-9.]+\)$/.test(t);
+  if (list.length === 0 || !Array.isArray(items) || items.length === 0) return list.join(', ');
   const strip = (t) => t.replace(/^\((.*):\s*[0-9.]+\)$/, '$1');
   const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  for (const { tag, weight } of resolved) {
-    const target = String(tag ?? '').trim().toLowerCase();
-    if (!target) continue;
-    const re = new RegExp(`(^|\\s)${escapeRe(target)}(\\s|$)`, 'i');
-    const matches = list
-      .map((t, i) => ({ t, i, inner: strip(t).toLowerCase() }))
-      .filter((x) => re.test(x.inner))
-      .sort((a, b) => b.inner.length - a.inner.length);
-    if (matches.length > 0) {
-      const idx = matches[0].i;
-      list[idx] = `(${strip(list[idx])}:${weight})`;
-    } else {
-      list.push(`(${target}:${weight})`);
+  const boundaryRe = (target) => new RegExp(`(^|\\s)${escapeRe(target)}(\\s|$)`, 'i');
+
+  const used = new Set();   // 已被某个短语认领的 tag 下标
+
+  for (const item of items) {
+    const targets = (Array.isArray(item?.targets) ? item.targets : [item?.targets])
+      .map((t) => String(t ?? '').trim().toLowerCase())
+      .filter(Boolean);
+    if (targets.length === 0) continue;
+    const weight = item?.weight;
+    const res = targets.map((t) => boundaryRe(t));
+
+    const scored = list
+      .map((t, i) => {
+        const inner = strip(t).toLowerCase();
+        let score = 0;
+        for (const re of res) if (re.test(inner)) score += 1;
+        return { i, inner, score };
+      })
+      .filter((x) => x.score > 0);
+
+    // 有部位/衣物词时，只认**确实写着这个部位**的 tag（2026-12-08）：
+    // 「身上有精液」和「脸上有精液」的目标集都含 cum，只按词数打分会让前一项把
+    // `…on face` / `…on hair` 一起抢走。部位对不上 → 说明模型整条漏了这一处，补一条完整 tag。
+    const appendComposed = (targets, weight, item) => {
+      const composed = targets.find((t) => t.includes(' on '))
+        ?? (item?.obj && item?.loc ? `${item.obj} on ${item.loc}` : '');
+      if (composed) {
+        list.push(`(${composed}:${weight})`);
+        used.add(list.length - 1);
+        return true;
+      }
+      return false;
+    };
+    if (item.loc) {
+      const byLoc = scored.filter((x) => boundaryRe(item.loc).test(x.inner));
+      if (byLoc.length === 0) {
+        // 同一部位都没写 → 追加组合 tag；追加不了就退回「主目标」旧行为
+        if (appendComposed(targets, weight, item)) continue;
+        list.push(`(${targets[0]}:${weight})`);
+        continue;
+      }
+      scored.length = 0;
+      scored.push(...byLoc);
+    }
+
+    // 一个都没命中 → 追加主目标（保持「tag 不存在时补一条加权 tag」的旧行为）
+    if (scored.length === 0) {
+      list.push(`(${targets[0]}:${weight})`);
+      continue;
+    }
+
+    const maxScore = Math.max(...scored.map((x) => x.score));
+    let pool = scored.filter((x) => x.score === maxScore);
+    // 优先认领还没被别的短语用掉的 tag
+    const fresh = pool.filter((x) => !used.has(x.i));
+    if (fresh.length > 0) pool = fresh;
+    else if (item.loc) {
+      // 这一处的 tag 已经被别的短语占走了（模型把它们合并成一条）：补一条自己的完整 tag
+      if (appendComposed(targets, weight, item)) continue;
+    }
+    // 同内容的长短版只留长的（yogurt ⊂ light yellow yogurt）
+    pool = pool.filter((x) => !pool.some((y) => y.i !== x.i
+      && y.inner.length > x.inner.length
+      && boundaryRe(x.inner).test(y.inner)));
+    pool.sort((a, b) => b.inner.length - a.inner.length);
+
+    for (const cand of pool) {
+      list[cand.i] = `(${strip(list[cand.i])}:${weight})`;
+      used.add(cand.i);
     }
   }
   return list.join(', ');
@@ -465,11 +566,13 @@ export function createTagTranslator({ cfg = {}, log = () => {} } = {}) {
   };
   const DEGREE_NEAR_RE = /超级|非常|特别|极其|极|十分|相当|格外|异常|强烈|夸张|巨大|超大|很|好|太|最|超|挺|多|少/;
   const DEGREE_TAIL_RE = /(?:多|少|大|长|短|亮|暗|高|低|厚|薄|宽|窄|浓|淡|深|浅)\s*(?:的)?\s*([\u4e00-\u9fff]{2,12})/g;
+  // 分句标点：程度词只在**同一个分句**里才算修饰，避免「超级多的酸奶，脸上…」把「脸」也加权
+  const CLAUSE_BREAK_RE = /[，,。.；;！!？?、\n]/;
 
   function isNearDegree(text, word) {
     let i = text.indexOf(word);
     while (i >= 0) {
-      const before = text.slice(Math.max(0, i - 12), i);
+      const before = text.slice(Math.max(0, i - 12), i).split(CLAUSE_BREAK_RE).pop();
       const after = text.slice(i + word.length, i + word.length + 4);
       if (DEGREE_NEAR_RE.test(before) || /^(多|少|大|长|亮|高)/.test(after)) return true;
       i = text.indexOf(word, i + 1);
@@ -502,6 +605,72 @@ export function createTagTranslator({ cfg = {}, log = () => {} } = {}) {
     return targets;
   }
 
+  // 部位 / 衣物词：词典（danbooru 中文表）里没有这些高频词，但手写权重需要靠它们
+  // 把「脸上 / 头发上 / 衣服上」这类同结构短语区分开（2026-12-08）
+  const EXTRA_NOUN_TAGS = {
+    发丝: 'hair', 脸上: 'face', 脸颊: 'cheeks', 额头: 'forehead',
+    手臂: 'arms', 胳膊: 'arms', 脖子: 'neck', 肩膀: 'shoulders', 背部: 'back',
+    大腿: 'thighs', 膝盖: 'knees', 肚子: 'stomach', 舌: 'tongue',
+    身上: 'body', 全身: 'body', 胸口: 'chest', 手上: 'hands', 脚上: 'feet',
+    上衣: 'shirt', 裙子: 'skirt', 袜子: 'socks', 靴子: 'boots'
+  };
+  const NOUN_TAG_SET = new Set([
+    ...Object.values(BODY_NOUN_TAGS),
+    ...Object.values(EXTRA_NOUN_TAGS)
+  ]);
+
+  /**
+   * 手写权重短语 → 目标 tag 列表（2026-12-08）。
+   * 一个中文短语通常对应**多个**英文 tag：`脸上有淡黄色的酸奶` → yogurt + yellow + face。
+   * 以前只做 `phrase.split('的')` 取第一个能查到的词，于是整句译文里只有一个 tag 被加权，
+   * 其余（颜色/位置等）全裸着。这里把所有能确定的目标都收集起来交给 applyUserWeightItems。
+   * 返回 { targets, loc, obj }：loc = 部位/衣物 tag，obj = 物体 tag，供「按部位认领 + 补组合 tag」用。
+   */
+  function resolveUserWeightTargets(phrase) {
+    const raw = String(phrase ?? '').trim();
+    const out = [];
+    let loc = '';
+    let obj = '';
+    const push = (value) => {
+      for (const piece of String(value ?? '').split(',')) {
+        const p = piece.trim().toLowerCase();
+        if (p && !out.includes(p)) out.push(p);
+      }
+    };
+    if (!/[\u3400-\u9fff]/.test(raw)) {
+      push(raw.replace(/_/g, ' '));
+      return { targets: out.sort((a, b) => b.length - a.length), loc: '', obj: '' };
+    }
+    // ① 整句精确命中（「酸奶」这种单词）
+    push(dict.lookupExact(raw));
+    // ② 句子里所有认识的词（与术语提示同一套，颜色词已纠掉 theme 误映射）
+    for (const term of dict.findTerms(raw)) push(term.tag);
+    // ③ 部位 / 衣物名词：词典里没有「头发 / 脸上」这类词，但它们是把同结构短语
+    //    「脸上…」「头发上…」「衣服上…」区分开的唯一线索，必须进目标集
+    for (const [zh, tag] of Object.entries(BODY_NOUN_TAGS)) if (raw.includes(zh)) push(tag);
+    for (const [zh, tag] of Object.entries(EXTRA_NOUN_TAGS)) if (raw.includes(zh)) push(tag);
+    // ④ 整句每段都能查到时拼出的 tag 串
+    const all = dict.lookupAllTerms(raw);
+    if (all) push(all.tags);
+    // ⑤ 按「的」切开，**每段都试**（以前只试第一个命中的）
+    for (const seg of raw.split('的')) push(dict.lookupExact(seg));
+    // ⑥ 去掉前置颜色再试（「淡黄色的酸奶」→「酸奶」）
+    const noColor = raw.replace(/^(淡|浅|深|亮|暗)?(红|蓝|白|黑|黄|绿|紫|粉|棕|褐|灰|橙|青|金|银)色?/, '');
+    if (noColor && noColor !== raw) push(dict.lookupExact(noColor));
+    // ⑦ 组合出一条完整 tag：`<颜色>? <物体> on <部位>`。
+    //    长句里模型经常把某一处（如「身上」）整条漏掉，此时兜底会追加这条完整 tag，
+    //    而不是只补一个色词 `(yellow:1.2)`（2026-12-08 实测）。
+    const colorTag = detectModifiedColors(raw)[0]?.tag ?? out.find((x) => COLOR_TAG_SET.has(x));
+    const locTag = out.find((x) => NOUN_TAG_SET.has(x));
+    const objTag = out.find((x) => !COLOR_TAG_SET.has(x) && !NOUN_TAG_SET.has(x) && !x.includes(' '));
+    loc = locTag ?? '';
+    obj = objTag ?? '';
+    if (objTag && locTag) {
+      out.unshift(colorTag ? `${colorTag} ${objTag} on ${locTag}` : `${objTag} on ${locTag}`);
+    }
+    return { targets: out.sort((a, b) => b.length - a.length), loc, obj };
+  }
+
   // 加权 / 不加权是两套**互相独立**的缓存：一个是带 (tag:1.2) 的结果，一个是纯 tag。
   // 混在一起会出事 —— 关掉加权后仍命中带权重的旧缓存，开着加权又命中旧的裸 tag，
   // 开关看起来就像"没生效"。落盘同样分两个文件：xxx.jsonl / xxx-weight.jsonl。
@@ -516,8 +685,10 @@ export function createTagTranslator({ cfg = {}, log = () => {} } = {}) {
   }
   const cacheFiles = { plain: cacheFileFor('plain'), weight: cacheFileFor('weight') };
   // 缓存格式版本：v2 修截断、v3 修成语/修饰色、v4 修程度词漏权重、v5 丢弃重试上线前的旧结果（v1 的长描述可能被截断成 20 条、加权 tag 丢失）。
+  // v6 加重点兜底、v7 去重加权/未加权同体、v8 手写权重覆盖整句多 tag + 颜色提示纠 theme、
+  // v9 多处手写权重各自独立成 tag、v10 句子式 tag 归一 + 按部位认领。
   // 读到旧版本条目直接跳过，让那句话重新翻一次。
-  const CACHE_VERSION = 7;
+  const CACHE_VERSION = 10;
 
   /** 本次调用用哪套缓存：显式传入优先，否则跟配置默认值。 */
   function cacheModeOf(opts) {
@@ -692,6 +863,19 @@ export function createTagTranslator({ cfg = {}, log = () => {} } = {}) {
       ? `【术语参考（按原意取舍，不必全用）】${hints.map((h) => `${h.zh}=${h.tag}`).join('；')}\n【待翻译描述】${key}`
       : key) + '\n（只翻译上面这一句，不要复用示例里的任何 tag）';
 
+    // 多处手写权重时，必须让每一处各自成 tag：8B 模型会把
+    // 「脸上…酸奶 / 头发上…酸奶 / 衣服上…酸奶」合并成一条 `light yellow yogurt`，
+    // 于是三处权重只能落在同一个 tag 上（2026-12-08 实测）。
+    // ⚠ 这段补充要求会让模型更"爱说话"，长句里会写出 `face has light yellow semen`
+    // 这种整句（2026-12-08 实测），所以必须同时把「只能输出 tag 名词短语」钉死。
+    const weightNote = userWeights.length > 1
+      ? `【多处分段】原文里有 ${userWeights.length} 处分别描述的短语，每一处都要各自输出独立的 tag，` +
+        '不要合并成一条、也不要丢掉部位/衣物等区分词。' +
+        '仍然只能输出 Danbooru tag（小写名词短语），位置/衣物一律用 `… on <部位>` 的形式：' +
+        '「脸上有淡黄色的精液」→ `light yellow cum on face`，「头发上有…」→ `… on hair`，' +
+        '**禁止**写成 `face has …`、`… is on …` 这类句子。'
+      : '';
+
     /** 发一次请求，返回模型原始文本。extra 非空时追加一条补充要求。 */
     async function requestOnce(extra = '') {
       const systemPrompt = mode === 'weight' ? `${BASE_RULES}${WEIGHT_RULES}` : BASE_RULES;
@@ -772,7 +956,7 @@ export function createTagTranslator({ cfg = {}, log = () => {} } = {}) {
       }
     }
 
-    let raw = await requestOnce();
+    let raw = await requestOnce(weightNote);
     // 排查用：TAG_DEBUG_RAW=1 时打印模型原始输出（平时关闭，避免敏感内容进日志）
     if (process.env.TAG_DEBUG_RAW === '1') {
       console.log(`[image][raw] ${String(raw).replace(/\r?\n/g, ' | ').slice(0, 800)}`);
@@ -829,32 +1013,27 @@ export function createTagTranslator({ cfg = {}, log = () => {} } = {}) {
     }
     // 颜色 / 修饰色 / 固定搭配兜底
     tags = postProcessTags(key, tags);
-    // 用户手写权重（优先级最高，最后套）：(酸奶:1.4) / （酸奶:1.4）
+    // 用户手写权重（优先级最高，最后套）：(酸奶:1.4) / （脸上有淡黄色的酸奶:1.5）
+    // 2026-12-08：一项可以命中多个 tag（短语由颜色+名词+位置组成时），全部加权；
+    // 多处同结构短语（脸上/头发上/衣服上…）各自独立认领，不互相抢同一条 tag。
     if (userWeights.length > 0) {
-      const resolved = [];
+      const items = [];
+      let targetCount = 0;
       for (const item of userWeights) {
-        const phrase = item.phrase;
-        let tag = null;
-        if (/[\u3400-\u9fff]/.test(phrase)) {
-          tag = dict.lookupExact(phrase);
-          if (!tag) {
-            for (const seg of phrase.split('的').reverse()) {
-              tag = dict.lookupExact(seg);
-              if (tag) break;
-            }
-          }
-          if (!tag) {
-            const noColor = phrase.replace(/^(淡|浅|深|亮|暗)?(红|蓝|白|黑|黄|绿|紫|粉|棕|褐|灰|橙|青|金|银)色?/, '');
-            if (noColor !== phrase) tag = dict.lookupExact(noColor);
-          }
-          if (!tag) tag = await requestTerm(phrase);
-        } else {
-          tag = phrase.replace(/_/g, ' ').toLowerCase();
+        const resolved = resolveUserWeightTargets(item.phrase);
+        const targets = resolved.targets;
+        if (targets.length === 0) {
+          const fallback = await requestTerm(item.phrase);
+          if (fallback) targets.push(fallback);
         }
-        if (tag) resolved.push({ tag, weight: item.weight });
+        if (targets.length === 0) continue;
+        items.push({ targets, weight: item.weight, loc: resolved.loc, obj: resolved.obj });
+        targetCount += targets.length;
       }
-      tags = applyUserWeights(tags, resolved);
-      log(`[image] 用户手写权重 ${resolved.length} 个`);
+      tags = applyUserWeightItems(tags, items);
+      // 手写权重之后补的「组合 tag」用的是词典基础色（yellow），这里按原文改成浅色/深色
+      tags = applyColorModifiers(key, tags);
+      log(`[image] 用户手写权重 ${items.length} 项 / ${targetCount} 个目标 tag`);
     }
     cacheSet(mode, cacheKey, tags);
     // ⚠ 不把原始中文 key 和翻译后的 tags 写进 bridge.log：用户输入可能含敏感词，
