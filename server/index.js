@@ -27,8 +27,9 @@ if (cfg.image?.llm) {
   cfg.image.llm.modelPath = abs(cfg.image.llm.modelPath);
 }
 
-// ── 底模清单：优先读 server/models.json（发布方维护，升级时整份覆盖即可）， ──
-// 缺失/损坏时回退到 config.json 的 image.models（老版本兼容）。
+// ── 底模清单：以 server/models.json 为准（发布方维护，升级时整份覆盖即可）。 ──
+// config.json 里不再放底模列表（2026-12-09 起唯一来源是 models.json）；
+// 仅当 models.json 缺失/损坏时，才回退读 config.image.models —— 只为兼容老版本配置。
 const modelsPath = path.join(root, 'server', 'models.json');
 let modelRegistry = [];
 if (fs.existsSync(modelsPath)) {
@@ -40,10 +41,13 @@ if (fs.existsSync(modelsPath)) {
     console.warn(`[models] models.json 解析失败，回退 config.json：${e.message}`);
     modelRegistry = [];
   }
+} else {
+  console.warn(`[models] 缺 server/models.json（底模清单的权威来源）`);
 }
 if (!modelRegistry.length) {
   modelRegistry = cfg.image?.models || [];
-  if (modelRegistry.length) console.log(`[models] 使用 config.json 内的 ${modelRegistry.length} 个底模（models.json 缺失）`);
+  if (modelRegistry.length) console.log(`[models] 使用 config.json 内的 ${modelRegistry.length} 个底模（models.json 缺失，兼容老配置）`);
+  else console.warn('[models] 底模清单为空：server/models.json 缺失或损坏，生图会失败');
 }
 if (!cfg.image) cfg.image = {};
 cfg.image.models = modelRegistry;
@@ -509,14 +513,14 @@ async function handleRequest(req, res) {
         model: modelKey
       } = body;
 
-      // 底模只认登记表里的 key（server/models.json 优先，回退 config.image.models），body.ckpt 一律忽略
+      // 底模只认登记表里的 key（权威来源 server/models.json），body.ckpt 一律忽略
       const models = cfg.image.models || [];
       const wantKey = String(modelKey || '').toLowerCase();
       const model = models.find((m) => m.key === wantKey)
         || models.find((m) => m.key === cfg.image.defaultModel)
         || models[0];
       if (!model) {
-        jsonResponse(res, 500, { error: 'config.image.models 为空' });
+        jsonResponse(res, 500, { error: '底模清单为空：server/models.json 缺失或损坏（这是底模的权威来源）' });
         return;
       }
 

@@ -91,7 +91,7 @@ image-studio/
 | 键 | 说明 |
 |---|---|
 | `image.defaultWidth/Height` | 默认出图尺寸（1360×768） |
-| `image.models[]` | 底模列表（`wai` / `noobai` / `anima`），各自带 sampler/steps/cfg/negative。**实际以 `server/models.json` 为准**，config 里这份只在 models.json 缺失时兜底 |
+| `image.defaultModel` | 默认底模 key（`wai` / `noobai` / `anima`）。底模列表本身**不在 config 里**，见 `server/models.json` |
 | `image.outputCleanup` | 输出图清理：`afterDownload` / `maxAgeDays` / `maxFiles` |
 | `image.translate.useCache` | 翻译缓存开关（排查时可关） |
 | `image.llm.gpuLayers` | 翻译模型 GPU 层数（低显存自动降） |

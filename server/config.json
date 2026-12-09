@@ -60,34 +60,6 @@
     "directWidth": 1360,
     "directHeight": 768,
     "defaultModel": "wai",
-    "models": [
-      {
-        "key": "wai",
-        "name": "WAI Illustrious（当前主力）",
-        "file": "waiIllustriousSDXL_v170.safetensors",
-        "family": "illustrious",
-        "defaultCharacter": "nene",
-        "sampler": "dpmpp_2m",
-        "scheduler": "karras",
-        "steps": 26,
-        "cfg": 5.2,
-        "qualityTags": "",
-        "negative": "(bird:1.5), (birds:1.5), (bird wing:1.5), (parrot:1.4), (blue bird:1.4), (kingfisher:1.4), avian, flying bird, feathers, low quality, worst quality, normal quality, lowres, pixelated, blurry, bad anatomy, (bad hands:1.5), bad feet, missing fingers, (extra fingers:1.5), (mutated hands:1.2), poorly drawn hands, poorly drawn face, mutation, deformed, ugly, bad proportions, extra limbs, malformed limbs, fused fingers, long neck, cross-eyed, mutated, bad body, unnatural body, long body, duplicate, morbid, mutilated, out of frame, disfigured, gross proportions, missing arms, missing legs, extra arms, extra legs, cloned face, username, watermark, signature, text, censored, mosaic censoring, bar censor"
-      },
-      {
-        "key": "noobai",
-        "name": "NoobAI XL v-pred 1.0",
-        "file": "NoobAI-XL-Vpred-v1.0.safetensors",
-        "family": "noobai-vpred",
-        "sampler": "euler",
-        "scheduler": "normal",
-        "steps": 28,
-        "cfg": 5.2,
-        "qualityTags": "masterpiece, best quality, newest, absurdres, highres",
-        "negative": "worst quality, old, early, low quality, lowres, signature, username, logo, bad hands, mutated hands, mammal, anthro, furry, ambiguous form, feral, semi-anthro, censored, mosaic censoring, bar censor, letterboxed, black borders, black bars, border, white border, pillarboxed, frame, blank space, extra borders",
-        "note": "v-pred：必须 euler + normal；负面词不能用带权重的鸟类压制链（会压出黑块）"
-      }
-    ],
     "forwardBatch": true,
     "timeoutMinMs": 600000,
     "timeoutBaseMs": 180000,
