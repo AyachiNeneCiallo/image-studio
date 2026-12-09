@@ -1,4 +1,4 @@
-﻿# Image Studio · 本地生图工作室
+# Image Studio · 本地生图工作室
 
 把「中文描述 → Danbooru 标签 → ComfyUI 出图」这条链路做成一个**脱离 QQ / 聊天机器人、带网页界面、解压即用**的本地工具。
 
@@ -40,6 +40,17 @@
      （想要 Anima 底模再加 `-WithAnima`，多下约 5.2 GB）
    - 下载完成后浏览器自动打开 `http://127.0.0.1:34567`
 3. 需要停止时双击 **`stop.bat`**（会关后端、翻译实例、ComfyUI）
+
+### 从旧版升级（不用重下模型）
+
+新版 `image-studio-lite.zip` 里**只有代码 / 脚本 / 文档**（约 78 MB）。已经装过旧版的，不用重下 ComfyUI 和那 20 GB 模型：
+
+1. 解压新 zip，把 `server\`、`web\`、`docs\`、`tools\` 和根目录的 `setup.ps1` / `sources.json` / `start.bat` / `stop.bat` 覆盖到旧目录
+2. **保留**你自己的 `server\config.json`、`state\`（翻译缓存、角色提示词），以及 `ComfyUI\` / `models\` / `bin\` / `node\`
+3. 想要 Anima：双击 `tools\upgrade-anima.bat` 体检，缺文件就 `tools\upgrade-anima.bat -Download`
+4. 双击 `start.bat` 重启，底模下拉里会多出「Anima Base v1.0」
+
+详细步骤见 [`docs/首次使用指南.md`](docs/首次使用指南.md) 第七节。
 
 ### 手动分步下载
 
