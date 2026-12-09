@@ -27,6 +27,27 @@ if (cfg.image?.llm) {
   cfg.image.llm.modelPath = abs(cfg.image.llm.modelPath);
 }
 
+// ── 底模清单：优先读 server/models.json（发布方维护，升级时整份覆盖即可）， ──
+// 缺失/损坏时回退到 config.json 的 image.models（老版本兼容）。
+const modelsPath = path.join(root, 'server', 'models.json');
+let modelRegistry = [];
+if (fs.existsSync(modelsPath)) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(modelsPath, 'utf8').replace(/^\uFEFF/, ''));
+    modelRegistry = Array.isArray(parsed) ? parsed : (parsed.models || []);
+    console.log(`[models] models.json 载入 ${modelRegistry.length} 个底模：${modelRegistry.map((m) => m.key).join(', ')}`);
+  } catch (e) {
+    console.warn(`[models] models.json 解析失败，回退 config.json：${e.message}`);
+    modelRegistry = [];
+  }
+}
+if (!modelRegistry.length) {
+  modelRegistry = cfg.image?.models || [];
+  if (modelRegistry.length) console.log(`[models] 使用 config.json 内的 ${modelRegistry.length} 个底模（models.json 缺失）`);
+}
+if (!cfg.image) cfg.image = {};
+cfg.image.models = modelRegistry;
+
 // ── LoRA 目录（ComfyUI 的 models/loras）──
 const loraDir = path.join(root, 'ComfyUI', 'ComfyUI', 'models', 'loras');
 fs.mkdirSync(loraDir, { recursive: true });
@@ -488,7 +509,7 @@ async function handleRequest(req, res) {
         model: modelKey
       } = body;
 
-      // 底模只认 config 里登记的这两个（wai / noobai），body.ckpt 一律忽略
+      // 底模只认登记表里的 key（server/models.json 优先，回退 config.image.models），body.ckpt 一律忽略
       const models = cfg.image.models || [];
       const wantKey = String(modelKey || '').toLowerCase();
       const model = models.find((m) => m.key === wantKey)
@@ -545,12 +566,33 @@ async function handleRequest(req, res) {
       if (hiresScale !== undefined) opts.hiresScale = Number(hiresScale);
       if (hiresMode !== undefined) opts.hiresMode = hiresMode;
       if (randSeed !== undefined) opts.randSeed = Number(randSeed);
-      opts.ckpt = model.file;
+      // 底模装载方式：分离式（Anima 等）走 UNET+CLIP+VAE，其余走单文件 checkpoint
+      if (model.unet) {
+        opts.unet = model.unet;
+        opts.clip = model.clip;
+        opts.clipType = model.clipType || 'stable_diffusion';
+        opts.vae = model.vae;
+        if (!opts.sampler && !model.sampler) opts.sampler = 'er_sde';
+        if (!opts.scheduler && !model.scheduler) opts.scheduler = 'simple';
+      } else if (model.file) {
+        opts.ckpt = model.file;
+      }
       if (maxBatch !== undefined) opts.maxBatch = Math.max(1, Math.min(30, Number(maxBatch)));
 
       // 底模质量词：拼在正面提示词最前面（WAI 为空，NoobAI 有 masterpiece 前缀）
-      if (model.qualityTags && opts.extraPrompt && !/masterpiece/i.test(opts.extraPrompt)) {
-        opts.extraPrompt = `${model.qualityTags}, ${opts.extraPrompt}`;
+      // - 普通底模（WAI / NoobAI）：提示词里已有 masterpiece 就整块不补，角色提示词一般自带
+      // - Anima：逐 tag 补缺 —— score_7 是它的评分 tag，光有 masterpiece 不够，缺哪个补哪个
+      if (model.qualityTags && opts.extraPrompt) {
+        const qualityTags = String(model.qualityTags).split(',').map((t) => t.trim()).filter(Boolean);
+        if (model.family === 'anima') {
+          const have = new Set(
+            String(opts.extraPrompt).split(',').map((t) => t.trim().toLowerCase()).filter(Boolean)
+          );
+          const missing = qualityTags.filter((t) => !have.has(t.toLowerCase()));
+          if (missing.length) opts.extraPrompt = `${missing.join(', ')}, ${opts.extraPrompt}`;
+        } else if (!/masterpiece/i.test(opts.extraPrompt)) {
+          opts.extraPrompt = `${qualityTags.join(', ')}, ${opts.extraPrompt}`;
+        }
       }
 
       // ── 高清修复相关参数：config 默认 + body 可覆盖 ──
@@ -563,7 +605,27 @@ async function handleRequest(req, res) {
       if (opts.refineSteps !== undefined) opts.refineSteps = Number(opts.refineSteps);
       if (opts.maxPixels !== undefined) opts.maxPixels = Number(opts.maxPixels);
       if (opts.handLoraStr !== undefined) opts.handLoraStr = Number(opts.handLoraStr);
-      console.log(`[generate] model=${model.key} file=${model.file} sampler=${opts.sampler ?? '-'}/${opts.scheduler ?? '-'} steps=${opts.steps ?? '-'} cfg=${opts.cfg ?? '-'} hires=${!!opts.hiresFix} scale=${opts.hiresScale ?? '-'} upscale=${opts.hiresUpscaleModel ?? '默认'} denoise=${opts.refineDenoise ?? '默认'} maxPixels=${opts.maxPixels ?? '默认'}`);
+
+      // ── 分离式底模（Anima 等）的兼容护栏 ──
+      if (model.unet) {
+        // 手部 LoRA 是 SDXL 的 UNet 补丁，挂到 2B 的 Cosmos/Anima 架构上无效甚至污染画面
+        if (opts.handLora) {
+          console.warn(`[generate] ${model.key} 是分离式底模，跳过手部 LoRA（SDXL LoRA 不兼容）：${opts.handLora}`);
+          opts.handLora = '';
+        }
+        // 16 通道视频 VAE：latent 域放大未验证，强制走像素域
+        if (opts.hiresMode === 'latent') {
+          console.warn(`[generate] ${model.key} 强制使用 pixel 高清模式（latent 域在 16 通道 VAE 上不可靠）`);
+          opts.hiresMode = 'pixel';
+        }
+      }
+      // LoRA 族不匹配只告警不拦截：挂错时不会报错，只会让画面变脏，日志里留个线索
+      if (model.family === 'anima' && Array.isArray(opts.loras)) {
+        const odd = opts.loras.filter((x) => /\b(ill|illu|nai|sdxl|wai)\b|illustrious/i.test(x.name) && !/anima/i.test(x.name));
+        if (odd.length) console.warn(`[generate] 以下 LoRA 可能不是 Anima 训练的，效果可能异常：${odd.map((x) => x.name).join(', ')}`);
+      }
+
+      console.log(`[generate] model=${model.key} ${model.unet ? `unet=${model.unet} clip=${model.clip} vae=${model.vae}` : `file=${model.file}`} sampler=${opts.sampler ?? '-'}/${opts.scheduler ?? '-'} steps=${opts.steps ?? '-'} cfg=${opts.cfg ?? '-'} hires=${!!opts.hiresFix} scale=${opts.hiresScale ?? '-'} upscale=${opts.hiresUpscaleModel ?? '默认'} denoise=${opts.refineDenoise ?? '默认'} maxPixels=${opts.maxPixels ?? '默认'}`);
 
       const imgs = await generateImage(opts);
 

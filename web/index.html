@@ -432,6 +432,7 @@
       <div class="field">
         <label>底模</label>
         <select id="modelSelect">
+          <!-- 选项由 /api/models 动态渲染（见 loadModels），新增底模只需改 server/models.json -->
           <option value="wai">WAI Illustrious（SDXL）</option>
           <option value="noobai">NoobAI XL（v-pred）</option>
         </select>
@@ -951,6 +952,27 @@
 
   // ── 默认参数（各底模自己的负面提示词/采样参数）──
   let DEFAULTS = null;
+
+  // 底模下拉：从 /api/models 渲染，后端加了新底模前端自动跟上
+  let MODELS = [];
+  async function loadModels() {
+    const sel = document.getElementById('modelSelect');
+    try {
+      const r = await fetch(`${API}/api/models`);
+      const j = await r.json();
+      if (!r.ok || !Array.isArray(j.models) || !j.models.length) return;
+      MODELS = j.models;
+      const cur = j.current || j.models[0].key;
+      sel.innerHTML = j.models
+        .map((m) => `<option value="${m.key}">${m.name || m.key}</option>`)
+        .join('');
+      if (j.models.some((m) => m.key === cur)) sel.value = cur;
+      log(`底模列表：${j.models.map((m) => m.key).join(' / ')}`);
+    } catch (e) {
+      log('读取底模列表失败：' + e.message);
+    }
+  }
+
   async function loadDefaults(modelKey, force = false) {
     const key = modelKey || document.getElementById('modelSelect').value;
     try {
@@ -970,7 +992,13 @@
     }
   }
 
-  document.getElementById('modelSelect').onchange = (e) => loadDefaults(e.target.value, true);
+  document.getElementById('modelSelect').onchange = async (e) => {
+    await loadDefaults(e.target.value, true);
+    const m = MODELS.find((x) => x.key === e.target.value);
+    if (m?.family === 'anima') {
+      log('提示：Anima 是分离式底模，只吃 Anima 训练的 LoRA；SDXL/NAI 的 LoRA 挂上去不会报错，但画面会变脏。画师标签要带 @ 前缀。');
+    }
+  };
 
   document.getElementById('btnNegReset').onclick = async () => {
     if (!DEFAULTS) await loadDefaults();
@@ -1119,7 +1147,10 @@
   setInterval(fetchStatus, 5000);
   fetchStatus();
   loadLoras();
-  loadDefaults();
+  (async () => {
+    await loadModels();     // 先渲染底模下拉，再按选中项拉默认参数
+    await loadDefaults();
+  })();
   loadCharPrompts();
 
   // ── 图片预览（灯箱）──
@@ -1170,12 +1201,18 @@
 3. 结果会自动填进「正面提示词」，可以直接改
 4. 勾「开启自动加权」：很长的头发 → (very long hair:1.2)
 5. 想强制某个词权重，在中文里写：(酸奶:1.4)`],
-    ['生图参数怎么设', `底模：WAI（通用）/ NoobAI（v-pred，画风不同）
+    ['生图参数怎么设', `底模：WAI（通用）/ NoobAI（v-pred，画风不同）/ Anima（拆分布局，2B）
 尺寸：1360×768 起步
-步数：26　CFG：5.2
+步数：26　CFG：5.2（Anima 是 30 步 / CFG 4，切换时自动带出）
 数量：1~10
 负面提示词会自动带出，不要清空。
-换底模时负面词/步数/CFG 会自动跟着换。`],
+换底模时负面词/步数/CFG 会自动跟着换。
+
+Anima 特别注意：
+· 只吃 Anima 训练的 LoRA。SDXL/NAI 的 LoRA 挂上去不会报错，但画面会变脏。
+· 画师标签要带 @（@nnn yryr），不加基本没效果。
+· 权重得比 SDXL 高，1.2 在它身上约等于没加权，试试 (chibi:2)。
+· 多张 + 高清会自动逐张细化（16 通道 VAE 有 batch 折叠问题，后端已处理）。`],
     ['高清修复', `勾选后走两阶段：
 小图出底 → 4x-UltraSharp 放大 → 缩回目标尺寸 → denoise 0.4 细化
 1080p + LoRA 单张约 65~80 秒，属正常耗时。

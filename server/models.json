@@ -1,0 +1,49 @@
+{
+  "_note": "底模清单（发布方维护）。升级时可直接整份覆盖，不影响 config.json 里的用户偏好；config.json 里的 image.models 仅作为本文件缺失时的回退。",
+  "version": 2,
+  "models": [
+    {
+      "key": "wai",
+      "name": "WAI Illustrious（通用）",
+      "file": "waiIllustriousSDXL_v170.safetensors",
+      "family": "illustrious",
+      "defaultCharacter": "nene",
+      "sampler": "dpmpp_2m",
+      "scheduler": "karras",
+      "steps": 26,
+      "cfg": 5.2,
+      "qualityTags": "",
+      "negative": "(bird:1.5), (birds:1.5), (bird wing:1.5), (parrot:1.4), (blue bird:1.4), (kingfisher:1.4), avian, flying bird, feathers, low quality, worst quality, normal quality, lowres, pixelated, blurry, bad anatomy, (bad hands:1.5), bad feet, missing fingers, (extra fingers:1.5), (mutated hands:1.2), poorly drawn hands, poorly drawn face, mutation, deformed, ugly, bad proportions, extra limbs, malformed limbs, fused fingers, long neck, cross-eyed, mutated, bad body, unnatural body, long body, duplicate, morbid, mutilated, out of frame, disfigured, gross proportions, missing arms, missing legs, extra arms, extra legs, cloned face, username, watermark, signature, text, censored, mosaic censoring, bar censor"
+    },
+    {
+      "key": "noobai",
+      "name": "NoobAI XL v-pred 1.0",
+      "file": "NoobAI-XL-Vpred-v1.0.safetensors",
+      "family": "noobai-vpred",
+      "sampler": "euler",
+      "scheduler": "normal",
+      "steps": 28,
+      "cfg": 5.2,
+      "qualityTags": "masterpiece, best quality, newest, absurdres, highres",
+      "negative": "worst quality, old, early, low quality, lowres, signature, username, logo, bad hands, mutated hands, mammal, anthro, furry, ambiguous form, feral, semi-anthro, censored, mosaic censoring, bar censor, letterboxed, black borders, black bars, border, white border, pillarboxed, frame, blank space, extra borders",
+      "note": "v-pred：必须 euler + normal；负面词不能用带权重的鸟类压制链（会压出黑块）"
+    },
+    {
+      "key": "anima",
+      "name": "Anima Base v1.0（拆分布局）",
+      "file": "",
+      "unet": "anima-base-v1.0.safetensors",
+      "clip": "qwen_3_06b_base.safetensors",
+      "clipType": "stable_diffusion",
+      "vae": "qwen_image_vae.safetensors",
+      "family": "anima",
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "steps": 30,
+      "cfg": 4,
+      "qualityTags": "masterpiece, best quality, score_7",
+      "negative": "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration, censored, mosaic censoring, bar censor",
+      "note": "分离式底模：UNETLoader + CLIPLoader + VAELoader 三个文件；VAE 是 Wan21 系 16 通道，多张必须逐张细化（后端已自动处理）；负面词与 WAI 不可互换；不加 safe 是故意的（本工具面向 NSFW）；画师标签需 @ 前缀，提示词权重需比 SDXL 更高"
+    }
+  ]
+}

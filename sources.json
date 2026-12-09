@@ -47,6 +47,36 @@
       "dest": "models/llm/Qwen3-8B-heretic.Q5_K_M.gguf",
       "sizeGB": 5.45,
       "note": "社区去审查微调（heretic），翻译 NSFW 标签不会被拒"
+    },
+    {
+      "name": "Anima Base v1.0 · 扩散模型（可选底模）",
+      "url": "https://hf-mirror.com/circlestone-labs/Anima/resolve/main/split_files/diffusion_models/anima-base-v1.0.safetensors",
+      "dest": "ComfyUI/ComfyUI/models/diffusion_models/anima-base-v1.0.safetensors",
+      "sizeGB": 3.89,
+      "sha256": "bd43b7cffe1ed1153d9c41e7beb2f18cb1273eafbaa3af3edd6a173dc90a006e",
+      "optional": true,
+      "group": "anima",
+      "note": "Anima 是拆分布局底模，需要同时装 text_encoders 与 vae 那两个文件；非商业许可"
+    },
+    {
+      "name": "Anima · Qwen3-0.6B 文本编码器",
+      "url": "https://hf-mirror.com/circlestone-labs/Anima/resolve/main/split_files/text_encoders/qwen_3_06b_base.safetensors",
+      "dest": "ComfyUI/ComfyUI/models/text_encoders/qwen_3_06b_base.safetensors",
+      "sizeGB": 1.11,
+      "sha256": "cd2a512003e2f9f3cd3c32a9c3573f820bb28c940f73c57b1ddaa983d9223eba",
+      "optional": true,
+      "group": "anima",
+      "note": "Anima 专用 TE；ComfyUI 会按权重自动识别为 Qwen3-0.6B"
+    },
+    {
+      "name": "Anima · Qwen-Image VAE",
+      "url": "https://hf-mirror.com/circlestone-labs/Anima/resolve/main/split_files/vae/qwen_image_vae.safetensors",
+      "dest": "ComfyUI/ComfyUI/models/vae/qwen_image_vae.safetensors",
+      "sizeGB": 0.24,
+      "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f",
+      "optional": true,
+      "group": "anima",
+      "note": "Wan21 系 16 通道 VAE；多张出图会折叠 batch，后端已自动逐张细化"
     }
   ],
   "lora": {

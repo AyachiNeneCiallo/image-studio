@@ -3,7 +3,8 @@
 # 用法：powershell -ExecutionPolicy Bypass -File setup.ps1
 param(
   [switch]$Force,
-  [switch]$CheckOnly
+  [switch]$CheckOnly,
+  [switch]$WithAnima
 )
 
 $ErrorActionPreference = 'Stop'
@@ -120,7 +121,11 @@ function Get-ReleaseAsset($repo, $pattern) {
 if ($CheckOnly) {
   Write-Step '配置检查（-CheckOnly）'
   Write-Ok ("sources.json 解析成功：{0} 个模型" -f $sources.models.Count)
-  foreach ($m in $sources.models) { Write-Host ("   - {0}  {1} GB" -f $m.name, $m.sizeGB) }
+  foreach ($m in $sources.models) {
+    $tag = if ($m.optional) { '（可选，需 -WithAnima）' } else { '' }
+    Write-Host ("   - {0}  {1} GB{2}" -f $m.name, $m.sizeGB, $tag)
+  }
+  if ($WithAnima) { Write-Ok '本次会一并下载可选模型组：anima' }
   Write-Ok ("LoRA：{0}" -f ($(if ($sources.lora.local) { $sources.lora.local } else { '未配置' })))
   try {
     $a = Get-ReleaseAsset $sources.llama.repo $sources.llama.assetPattern
@@ -269,12 +274,37 @@ if ($mainOk -and $pyOk) {
 Write-Step '4/5 下载模型（约 18 GB，可断点续传：重跑本脚本会跳过已完成的）'
 foreach ($m in $sources.models) {
   $dest = $m.dest -replace '/', '\'
+  # 可选模型组（Anima）：默认不装，加 -WithAnima 才下载；已经手动放好的照常跳过
+  if ($m.optional -and $m.group -and -not $WithAnima -and -not (Test-Path $dest)) {
+    Write-Warn2 "跳过可选模型：$($m.name)（需要时加 -WithAnima 重跑本脚本）"
+    continue
+  }
+  $hashOk = $false
   if (Test-Path $dest) {
+    if ($m.sha256) {
+      $existHash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLower()
+      if ($existHash -eq $m.sha256) { $hashOk = $true }
+      else {
+        Write-Warn2 "已存在但 SHA256 不匹配，重新下载：$($m.name)"
+        Remove-Item $dest -Force -ErrorAction SilentlyContinue
+      }
+    } else {
+      $hashOk = $true
+    }
+  }
+  if ($hashOk) {
     Write-Ok "已存在，跳过：$($m.name)"
     continue
   }
   Write-Host "   -> $($m.name)（约 $($m.sizeGB) GB）"
   Download-File (Get-UrlCandidates @($m.url)) $dest
+  if ($m.sha256 -and (Test-Path $dest)) {
+    $got = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLower()
+    if ($got -ne $m.sha256) {
+      throw "SHA256 校验失败：$($m.name)`n期望：$($m.sha256)`n实际：$got`n文件可能下坏了，删掉后重跑本脚本"
+    }
+    Write-Ok "SHA256 校验通过：$($m.name)"
+  }
 }
 
 # ── 5. LoRA（随仓库自带测试 LoRA）────────────────────────
