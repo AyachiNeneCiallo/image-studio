@@ -215,6 +215,9 @@ if ($mainOk -and $pyOk) {
   if ($mainOk -and -not $pyOk) { Write-Warn2 'ComfyUI 代码在，但缺 python_embeded，继续安装' }
   if ($pyOk -and -not $mainOk) { Write-Warn2 'python_embeded 在，但缺 ComfyUI\main.py，继续安装' }
   $sevenZip = 'ComfyUI\_7zr.exe'
+  # ⚠ 干净安装时 ComfyUI\ 这一层还不存在，而 Copy-Item 不会自动建父目录 ——
+  #   不先建就会直接抛「未能找到路径的一部分」把整个安装掐掉（2026-12-09 修）。
+  if (-not (Test-Path 'ComfyUI')) { New-Item -ItemType Directory -Path 'ComfyUI' -Force | Out-Null }
   if (Test-Path $sources.sevenZip.local) {
     Copy-Item $sources.sevenZip.local $sevenZip -Force
     Write-Ok '使用仓库自带的 7zr.exe'
