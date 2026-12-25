@@ -77,6 +77,22 @@
       "optional": true,
       "group": "anima",
       "note": "Wan21 系 16 通道 VAE；多张出图会折叠 batch，后端已自动逐张细化"
+    },
+    {
+      "name": "WD14 EVA02-large v3 · 图片反推模型（ONNX）",
+      "url": "https://hf-mirror.com/SmilingWolf/wd-eva02-large-tagger-v3/resolve/main/model.onnx",
+      "dest": "models/wd14/wd-eva02-large-tagger-v3/model.onnx",
+      "sizeGB": 1.2,
+      "sha256": "9e768793060c7939b277ccb382783e8670e8a042d29d77aa736be0c8cc898bfc",
+      "note": "图片反推（WD14 打标）模型，CPU 运行、不占显存"
+    },
+    {
+      "name": "WD14 · 标签表 selected_tags.csv",
+      "url": "https://hf-mirror.com/SmilingWolf/wd-eva02-large-tagger-v3/resolve/main/selected_tags.csv",
+      "dest": "models/wd14/wd-eva02-large-tagger-v3/selected_tags.csv",
+      "sizeGB": 0.0003,
+      "sha256": "298633d94d0031d2081c0893f29c82eab7f0df00b08483ba8f29d1e979441217",
+      "note": "WD14 的标签名 / 类别表，和模型放同一目录"
     }
   ],
   "lora": {

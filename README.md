@@ -3,6 +3,7 @@
 把「中文描述 → Danbooru 标签 → ComfyUI 出图」这条链路做成一个**脱离 QQ / 聊天机器人、带网页界面、解压即用**的本地工具。
 
 - 中文描述自动翻译成 Danbooru 标签（本地 Qwen3-8B **Heretic 去审查版**，离线；翻译成人向标签不会被拒）
+- **图片反推**（WD14 EVA02-large，CPU，不占显存）：上传图片 → 一行英文 Danbooru tag；可选「无服装模式」额外去掉服装 / 配饰类 tag，只留姿势、表情、场景、构图、道具；结果可一键填入正面提示词
 - ComfyUI 出图，支持高清修复、LoRA（可多个串联，角色 + 画风）、多底模（WAI / NoobAI / Anima）
 - 右侧角色提示词面板：给 LoRA 绑定角色提示词 TXT，切 LoRA 自动显示
 - 仓库内附带 1 个**测试 LoRA**（Kohana_1_nai-000026，作者自训练，96.8 MB）和它的**示例角色提示词**，开箱即可在右侧面板看到
@@ -47,8 +48,9 @@
 
 1. 解压新 zip，把 `server\`、`web\`、`docs\`、`tools\` 和根目录的 `setup.ps1` / `sources.json` / `start.bat` / `stop.bat` 覆盖到旧目录
 2. **保留**你自己的 `server\config.json`、`state\`（翻译缓存、角色提示词），以及 `ComfyUI\` / `models\` / `bin\` / `node\`
-3. 想要 Anima：双击 `tools\upgrade-anima.bat` 体检，缺文件就 `tools\upgrade-anima.bat -Download`
-4. 双击 `start.bat` 重启，底模下拉里会多出「Anima Base v1.0」
+3. 想要**图片反推**（WD14，v1.1.0 新增）：在安装目录运行一次 `powershell -ExecutionPolicy Bypass -File setup.ps1` —— 已有的 node / llama / ComfyUI / 底模都会跳过，只补 WD14 模型（约 1.2 GB）并给包内 python 装 `onnxruntime`。旧 `config.json` 里没有 `reverse` 段也能用（后端有默认值）
+4. 想要 Anima：双击 `tools\upgrade-anima.bat` 体检，缺文件就 `tools\upgrade-anima.bat -Download`
+5. 双击 `start.bat` 重启，底模下拉里会多出「Anima Base v1.0」，翻译卡片下面会多出「图片反推标签（WD14）」卡片
 
 详细步骤见 [`docs/首次使用指南.md`](docs/首次使用指南.md) 第七节。
 
@@ -72,6 +74,8 @@ image-studio/
 │  ├─ index.js               # 路由与业务
 │  ├─ gal-image-core.js      # ComfyUI 客户端
 │  ├─ tag-translate.js       # 中文→Danbooru
+│  ├─ reverse-prompt.js      # 图片反推（WD14 清洗规则 + 子进程封装）
+│  ├─ wd14_tag.py            # WD14 ONNX 打标脚本（包内 python 运行）
 │  ├─ llm-service.js         # llama-server 生命周期
 │  ├─ config.json            # 配置
 │  └─ tag-dictionary/        # 中英词典
@@ -81,6 +85,7 @@ image-studio/
 ├─ ComfyUI/                  # setup 下载的 ComfyUI 便携版
 ├─ loras/                    # 随仓库附带的测试 LoRA
 ├─ models/llm/               # 翻译模型 gguf
+├─ models/wd14/              # 反推模型（WD14 EVA02-large ONNX + selected_tags.csv）
 └─ state/                    # 运行期：缓存、角色提示词、日志
 ```
 

@@ -81,6 +81,16 @@
       "idleStopSeconds": 120
     }
   },
+  "reverse": {
+    "python": "ComfyUI/python_embeded/python.exe",
+    "script": "server/wd14_tag.py",
+    "modelDir": "models/wd14/wd-eva02-large-tagger-v3",
+    "threshold": 0.35,
+    "charThreshold": 0.85,
+    "maxTags": 55,
+    "dropIdentity": true,
+    "timeoutMs": 120000
+  },
   "server": {
     "port": 34567,
     "host": "127.0.0.1"

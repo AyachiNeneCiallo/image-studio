@@ -414,6 +414,32 @@
     </div>
   </div>
 
+  <!-- 图片反推卡片 -->
+  <div class="card">
+    <h2><span class="icon">🔎</span> 图片反推标签（WD14）</h2>
+    <div class="form-grid">
+      <div class="field" style="grid-column: span 2;">
+        <label>选择图片</label>
+        <input type="file" id="reverseFile" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp">
+        <div style="margin-top:8px;"><img id="reversePreview" alt="" style="max-width:220px; max-height:220px; border-radius:8px; border:1px solid #e2e8f0; display:none;"></div>
+      </div>
+      <div class="field" style="grid-column: span 2;">
+        <label style="margin:0; font-weight:normal; cursor:pointer;">
+          <input type="checkbox" id="reverseNoOutfit"> 无服装模式（额外去掉服装 / 配饰类 tag，只留姿势、表情、场景、构图、道具）
+        </label>
+      </div>
+    </div>
+    <div class="btn-row" style="margin-top: 16px;">
+      <button id="btnReverse">反推标签</button>
+      <button id="btnReverseCopy" class="hidden">复制标签</button>
+      <button id="btnReverseFill" class="hidden">填入正面提示词</button>
+    </div>
+    <div class="result-area">
+      <h3>反推结果（英文 tag）</h3>
+      <div id="reverseOutput" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; min-height:40px; color:#1d4ed8; font-family: monospace; white-space: pre-wrap;"></div>
+    </div>
+  </div>
+
   <!-- 生图卡片 -->
   <div class="card">
     <h2><span class="icon">🖼️</span> 生成图片</h2>
@@ -697,6 +723,62 @@
   document.getElementById('btnCopyTags').onclick = () => {
     const t = document.getElementById('tagOutput').textContent;
     navigator.clipboard.writeText(t).then(() => log('标签已复制到剪贴板'));
+  };
+
+  // ── 图片反推（WD14，CPU）──
+  let reverseDataUrl = '';
+  document.getElementById('reverseFile').onchange = (e) => {
+    const f = e.target.files && e.target.files[0];
+    const preview = document.getElementById('reversePreview');
+    if (!f) { reverseDataUrl = ''; preview.style.display = 'none'; return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      reverseDataUrl = String(reader.result || '');
+      preview.src = reverseDataUrl;
+      preview.style.display = 'inline-block';
+    };
+    reader.readAsDataURL(f);
+  };
+
+  async function reverseImage() {
+    if (!reverseDataUrl) { log('请先选择一张图片'); return; }
+    const btn = document.getElementById('btnReverse');
+    const out = document.getElementById('reverseOutput');
+    if (btn.disabled) return;
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span>反推中…';
+    out.textContent = '⏳ 正在反推…（CPU 打标，约 2~5 秒）';
+    try {
+      const r = await fetch(`${API}/api/reverse`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          image: reverseDataUrl,
+          mode: document.getElementById('reverseNoOutfit').checked ? 'nooutfit' : 'default'
+        })
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || '反推失败');
+      out.textContent = j.text || '';
+      document.getElementById('btnReverseCopy').classList.remove('hidden');
+      document.getElementById('btnReverseFill').classList.remove('hidden');
+      log(`反推完成：${j.count} 个 tag（${j.mode === 'nooutfit' ? '无服装' : '默认'}），${j.elapsedMs}ms`);
+    } catch (e) {
+      out.textContent = '❌ 反推失败：' + e.message;
+      log('反推错误：' + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+  document.getElementById('btnReverse').onclick = reverseImage;
+  document.getElementById('btnReverseCopy').onclick = () => {
+    navigator.clipboard.writeText(document.getElementById('reverseOutput').textContent).then(() => log('反推标签已复制到剪贴板'));
+  };
+  document.getElementById('btnReverseFill').onclick = () => {
+    document.getElementById('posPrompt').value = document.getElementById('reverseOutput').textContent;
+    log('已把反推标签填入正面提示词');
   };
 
   document.getElementById('btnClearCache').onclick = async () => {

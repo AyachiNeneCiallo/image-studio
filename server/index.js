@@ -26,6 +26,12 @@ if (cfg.image?.llm) {
   cfg.image.llm.exe = abs(cfg.image.llm.exe);
   cfg.image.llm.modelPath = abs(cfg.image.llm.modelPath);
 }
+// 图片反推（WD14）：路径同样按整合包根目录解析
+if (cfg.reverse) {
+  cfg.reverse.python = abs(cfg.reverse.python);
+  cfg.reverse.script = abs(cfg.reverse.script);
+  cfg.reverse.modelDir = abs(cfg.reverse.modelDir);
+}
 
 // ── 底模清单：以 server/models.json 为准（发布方维护，升级时整份覆盖即可）。 ──
 // config.json 里不再放底模列表（2026-12-09 起唯一来源是 models.json）；
@@ -160,6 +166,24 @@ const {
   DEFAULT_POSITIVE_PROMPT,
   DEFAULT_NEGATIVE_PROMPT
 } = await import('./gal-image-core.js');
+
+// 图片反推（WD14 EVA02-large，CPU，走包内 python + onnxruntime）
+const { createReverseTagger, selectReverseTags, formatReverseTags } = await import('./reverse-prompt.js');
+let reverseTagger = null;
+function getReverseTagger() {
+  if (!reverseTagger) {
+    const r = cfg.reverse || {};
+    reverseTagger = createReverseTagger({
+      python: abs(r.python || 'ComfyUI/python_embeded/python.exe'),
+      script: abs(r.script || 'server/wd14_tag.py'),
+      modelDir: abs(r.modelDir || 'models/wd14/wd-eva02-large-tagger-v3'),
+      threshold: Number(r.threshold ?? 0.35),
+      charThreshold: Number(r.charThreshold ?? 0.85),
+      timeoutMs: Number(r.timeoutMs ?? 120000)
+    });
+  }
+  return reverseTagger;
+}
 
 // ── 全局状态 ──
 let translator = null;
@@ -454,6 +478,49 @@ async function handleRequest(req, res) {
       console.error('[translate] 失败:', e?.message || e);
       jsonResponse(res, 500, { error: e.message || '翻译失败' });
       releaseLlm('翻译失败后');
+    }
+    return;
+  }
+
+  // 图片反推 tag（WD14 EVA02-large，CPU；与 QQ 桥接的「。反推 / 。无服装反推」同一套清洗）
+  // body: { image: "data:image/png;base64,...", mode: "default" | "nooutfit" }
+  if (pathname === '/api/reverse' && method === 'POST') {
+    try {
+      const body = await readBody(req);
+      const mode = body.mode === 'nooutfit' ? 'nooutfit' : 'default';
+      // 接受任意 data URL；MIME 不可信/缺失（例如没有扩展名的文件 → application/octet-stream）时按文件头嗅探
+      const m = /^data:([^;,]*)(?:;[^,]*)?;base64,(.+)$/i.exec(String(body.image || ''));
+      if (!m) { jsonResponse(res, 400, { error: '缺少图片：请上传 PNG / JPG / WEBP 图片' }); return; }
+      const buf = Buffer.from(m[2], 'base64');
+      if (!buf.length) { jsonResponse(res, 400, { error: '图片为空' }); return; }
+      if (buf.length > 20 * 1024 * 1024) { jsonResponse(res, 413, { error: '图片太大（上限 20 MB）' }); return; }
+      const sniffImageMime = (b) => {
+        if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+        if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+        if (b.length >= 6 && /^GIF8[79]a$/.test(b.subarray(0, 6).toString('latin1'))) return 'image/gif';
+        if (b.length >= 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+        if (b.length >= 2 && b[0] === 0x42 && b[1] === 0x4d) return 'image/bmp';
+        return '';
+      };
+      const declared = String(m[1] || '').toLowerCase();
+      const mime = /^image\/(png|jpeg|jpg|webp|gif|bmp)$/.test(declared) ? declared : sniffImageMime(buf);
+      if (!mime) { jsonResponse(res, 400, { error: '不是支持的图片格式（PNG / JPG / WEBP / GIF / BMP）' }); return; }
+      const r = cfg.reverse || {};
+      const t0 = Date.now();
+      const json = await getReverseTagger().tagBuffer(buf, mime);
+      const tags = selectReverseTags(json.general, {
+        threshold: Number(r.threshold ?? 0.35),
+        maxTags: Number(r.maxTags ?? 55),
+        dropIdentity: r.dropIdentity !== false,
+        dropOutfit: mode === 'nooutfit'
+      });
+      const text = formatReverseTags(tags);
+      const elapsedMs = Date.now() - t0;
+      console.log(`[reverse] 反推完成（${mode === 'nooutfit' ? '无服装' : '默认'}）${elapsedMs}ms，${tags.length} 个 tag（内容不落日志）`);
+      jsonResponse(res, 200, { ok: true, tags, text, mode, count: tags.length, elapsedMs });
+    } catch (e) {
+      console.error('[reverse] 失败:', e?.message || e);
+      jsonResponse(res, 500, { error: e.message || '反推失败' });
     }
     return;
   }

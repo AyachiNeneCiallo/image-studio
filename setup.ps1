@@ -273,8 +273,28 @@ if ($mainOk -and $pyOk) {
   Write-Ok 'ComfyUI 就位'
 }
 
+# ── 3.5 图片反推运行时：onnxruntime（CPU，装在包内 python）──
+Write-Step '3.5/5 图片反推运行时 onnxruntime（CPU）'
+$pyEmbedded = 'ComfyUI\python_embeded\python.exe'
+if (-not (Test-Path $pyEmbedded)) {
+  Write-Warn2 '未找到 ComfyUI\python_embeded\python.exe，跳过 onnxruntime（图片反推将不可用）'
+} else {
+  & $pyEmbedded -c "import onnxruntime" 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    Write-Ok 'onnxruntime 已存在，跳过'
+  } else {
+    Write-Host '   安装 onnxruntime（CPU 版，约 15 MB）…'
+    & $pyEmbedded -m pip install --quiet --disable-pip-version-check onnxruntime
+    if ($LASTEXITCODE -eq 0) {
+      Write-Ok 'onnxruntime 就位'
+    } else {
+      Write-Warn2 'onnxruntime 安装失败（图片反推暂不可用）。可手动执行：ComfyUI\python_embeded\python.exe -m pip install onnxruntime'
+    }
+  }
+}
+
 # ── 4. 模型 ───────────────────────────────────────────────
-Write-Step '4/5 下载模型（约 18 GB，可断点续传：重跑本脚本会跳过已完成的）'
+Write-Step '4/5 下载模型（约 20 GB，可断点续传：重跑本脚本会跳过已完成的）'
 foreach ($m in $sources.models) {
   $dest = $m.dest -replace '/', '\'
   # 可选模型组（Anima）：默认不装，加 -WithAnima 才下载；已经手动放好的照常跳过
