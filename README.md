@@ -4,10 +4,10 @@
 
 - 中文描述自动翻译成 Danbooru 标签（本地 Qwen3-8B **Heretic 去审查版**，离线；翻译成人向标签不会被拒）
 - **图片反推**（WD14 EVA02-large，CPU，不占显存）：上传图片 → 一行英文 Danbooru tag；可选「无服装模式」额外去掉服装 / 配饰类 tag，只留姿势、表情、场景、构图、道具；结果可一键填入正面提示词
-- ComfyUI 出图，支持高清修复、LoRA（可多个串联，角色 + 画风）、多底模（WAI / NoobAI / Anima）
+- ComfyUI 出图，支持高清修复、**脸部修复（默认开）**、LoRA（可多个串联，角色 + 画风）、多底模（WAI / NoobAI / Anima）
 - 右侧角色提示词面板：给 LoRA 绑定角色提示词 TXT，切 LoRA 自动显示
 - 仓库内附带 1 个**测试 LoRA**（Kohana_1_nai-000026，作者自训练，96.8 MB）和它的**示例角色提示词**，开箱即可在右侧面板看到
-- 右下角小助手：8 个功能帮助按钮
+- 右下角小助手：9 个功能帮助按钮
 - 点击生成结果可放大预览
 - 服务器端生成图**自动清理**，不会把磁盘塞满
 
@@ -73,6 +73,7 @@ image-studio/
 ├─ server/                   # 后端（零 npm 依赖，Node 内置 http）
 │  ├─ index.js               # 路由与业务
 │  ├─ gal-image-core.js      # ComfyUI 客户端
+│  ├─ comfy_nodes/           # 自建 ComfyUI 节点源码（启动时自动同步到 ComfyUI/custom_nodes）
 │  ├─ tag-translate.js       # 中文→Danbooru
 │  ├─ reverse-prompt.js      # 图片反推（WD14 清洗规则 + 子进程封装）
 │  ├─ wd14_tag.py            # WD14 ONNX 打标脚本（包内 python 运行）
@@ -97,6 +98,7 @@ image-studio/
 |---|---|
 | `image.defaultWidth/Height` | 默认出图尺寸（1360×768） |
 | `image.defaultModel` | 默认底模 key（`wai` / `noobai` / `anima`）。底模列表本身**不在 config 里**，见 `server/models.json` |
+| `image.faceDetailer` | 脸部修复：`enabled` 默认开；`models.<key>.denoise/sharpenAmount` 分底模调参（WAI/NoobAI 0.30/0.6，Anima 0.20/0.6），其余公共参数见配置 |
 | `image.outputCleanup` | 输出图清理：`afterDownload` / `maxAgeDays` / `maxFiles` |
 | `image.translate.useCache` | 翻译缓存开关（排查时可关） |
 | `image.llm.gpuLayers` | 翻译模型 GPU 层数（低显存自动降） |

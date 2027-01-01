@@ -488,6 +488,11 @@
           <input type="checkbox" id="hiresFix"> 高清修复（Hires fix，耗时更长）
         </label>
       </div>
+      <div class="field" style="grid-column: span 2;">
+        <label style="margin:0; font-weight:normal; cursor:pointer;" title="最终出图前检测脸部并用当前底模局部重绘；每张脸约增加 17~30 秒，没检测到脸几乎不耗时">
+          <input type="checkbox" id="faceDetailer" checked> 脸部修复（最终出图前局部重绘，默认开；每张脸约多 17~30 秒）
+        </label>
+      </div>
     </div>
     <div class="btn-row" style="margin-top: 16px;">
       <button id="btnGenerate">生成图片</button>
@@ -811,6 +816,7 @@
       cfg: Number(document.getElementById('cfg').value),
       count: Number(document.getElementById('count').value),
       hiresFix: document.getElementById('hiresFix').checked,
+      faceDetailer: document.getElementById('faceDetailer').checked,
       hiresScale: 1.5,
       maxBatch: 2,
       lora: lora || undefined,
@@ -820,7 +826,7 @@
     const loraText = loraChain.length
       ? '，LoRA：' + loraChain.map((x) => `${x.name}@${x.strength}`).join(' + ')
       : '';
-    log(`生图中：${body.count} 张，${body.width}×${body.height}，高清：${body.hiresFix}${loraText}`);
+    log(`生图中：${body.count} 张，${body.width}×${body.height}，高清：${body.hiresFix}，脸部修复：${body.faceDetailer ? '开' : '关'}${loraText}`);
     const btnCancel = document.getElementById('btnCancel');
     const cancelOrig = btnCancel.textContent;
     document.getElementById('btnGenerate').classList.add('hidden');
@@ -1068,6 +1074,8 @@
       if (force || !document.getElementById('cfg').value) document.getElementById('cfg').value = j.cfg;
       if (j.width) document.getElementById('width').value = j.width;
       if (j.height) document.getElementById('height').value = j.height;
+      const fdBox = document.getElementById('faceDetailer');
+      if (fdBox && j.faceDetailer && typeof j.faceDetailer.enabled === 'boolean') fdBox.checked = j.faceDetailer.enabled;
       if (force) log(`已切换到 ${j.model || key}：负面词/步数/CFG 已按该底模更新`);
     } catch (e) {
       log('读取默认参数失败：' + e.message);
@@ -1299,6 +1307,11 @@ Anima 特别注意：
 小图出底 → 4x-UltraSharp 放大 → 缩回目标尺寸 → denoise 0.4 细化
 1080p + LoRA 单张约 65~80 秒，属正常耗时。
 显存不够就关掉高清或降分辨率。`],
+    ['脸部修复', `默认开启：最终成图保存前检测脸部 → 裁切放大 → 用当前底模低 denoise 局部重绘 → 锐化补偿贴回。
+WAI / NoobAI：denoise 0.30；Anima：denoise 0.20；三套底模锐化补偿都是 0.6，每张图最多修 4 张脸。
+每张脸约多 17~30 秒；没检测到脸只多约 0.2 秒。
+取消勾选「脸部修复」可单次关闭；要永久默认关，把 server/config.json 的 image.faceDetailer.enabled 改为 false。
+它只重画脸部，不改背景和构图；若觉得表情被改得太多，把对应底模的 denoise 调低。`],
     ['LoRA 安装与加载', `1. 「LoRA 管理」→「安装 LoRA 文件…」选 .safetensors
 2. 上传完自动出现在下拉里
 3. 选权重 0~1.5，生图时自动挂载，不用改提示词

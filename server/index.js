@@ -58,6 +58,85 @@ if (!modelRegistry.length) {
 if (!cfg.image) cfg.image = {};
 cfg.image.models = modelRegistry;
 
+// ── 脸部修复（2027-01-01）：自建 ComfyUI 节点的源码同步 + 按底模解析参数 ──
+// 节点源码放在 server/comfy_nodes（代码目录，随仓库维护）；启动时同步到随包 ComfyUI 的 custom_nodes。
+// 这样升级代码后节点不会丢，ComfyUI 被重装/清空后下次启动后端也会自动补回。
+const faceNodeSrcDir = path.join(__dirname, 'comfy_nodes', 'image_studio_face_detailer');
+const faceNodeDstDir = path.join(root, 'ComfyUI', 'ComfyUI', 'custom_nodes', 'image_studio_face_detailer');
+function ensureFaceDetailerNodeInstalled() {
+  try {
+    if (!fs.existsSync(path.join(faceNodeSrcDir, '__init__.py'))) {
+      console.warn('[facefix] 缺少节点源码 server/comfy_nodes/image_studio_face_detailer/__init__.py');
+      return false;
+    }
+    fs.mkdirSync(faceNodeDstDir, { recursive: true });
+    let changed = 0;
+    for (const name of fs.readdirSync(faceNodeSrcDir)) {
+      if (!name.endsWith('.py')) continue;
+      const src = path.join(faceNodeSrcDir, name);
+      const dst = path.join(faceNodeDstDir, name);
+      const content = fs.readFileSync(src);
+      if (!fs.existsSync(dst) || !fs.readFileSync(dst).equals(content)) {
+        fs.writeFileSync(dst, content);
+        changed += 1;
+      }
+    }
+    if (changed) console.log(`[facefix] 已同步脸部修复节点 ImageStudioFaceDetailer → ${faceNodeDstDir}`);
+    return true;
+  } catch (e) {
+    console.warn(`[facefix] 同步脸部修复节点失败：${e.message}`);
+    return false;
+  }
+}
+ensureFaceDetailerNodeInstalled();
+
+/**
+ * 解析本次生图的脸部修复参数：全局默认 + config.image.faceDetailer.models[底模key] + 请求覆盖。
+ * body.faceDetailer 可传布尔（网页开关）或对象（局部覆盖）；未传时跟 config.enabled（缺省视为开）。
+ * cfg / sampler / scheduler 缺省跟当前底模档位（NoobAI euler+normal、Anima er_sde+simple），不写死。
+ * 返回 null 表示本次不插脸部节点（工作流与旧版完全一致）。
+ */
+function resolveFaceDetailer(model, opts, requested) {
+  const fd = cfg.image.faceDetailer || {};
+  let enabled = fd.enabled !== false;
+  if (typeof requested === 'boolean') enabled = requested;
+  else if (requested && typeof requested === 'object' && typeof requested.enabled === 'boolean') enabled = requested.enabled;
+  if (!enabled) return null;
+  const perModel = (fd.models && typeof fd.models === 'object' && fd.models[model?.key] && typeof fd.models[model.key] === 'object') ? fd.models[model.key] : {};
+  const req = (requested && typeof requested === 'object') ? requested : {};
+  const pick = (name, fallback) => {
+    for (const source of [req, perModel, fd]) {
+      const value = source?.[name];
+      if (value !== undefined && value !== null && value !== '') return value;
+    }
+    return fallback;
+  };
+  const numberIn = (name, fallback, min, max) => {
+    let value = Number(pick(name, fallback));
+    if (!Number.isFinite(value)) value = fallback;
+    return Math.min(max, Math.max(min, value));
+  };
+  return {
+    enabled: true,
+    detector: String(pick('detector', 'face_yolov8m.pt')),
+    steps: Math.round(numberIn('steps', 24, 1, 100)),
+    cfg: numberIn('cfg', Number(opts.cfg ?? model?.cfg ?? cfg.image.defaultCfg ?? 5.2), 0, 30),
+    sampler: String(pick('sampler', opts.sampler ?? model?.sampler ?? cfg.image.defaultSampler ?? 'euler')),
+    scheduler: String(pick('scheduler', opts.scheduler ?? model?.scheduler ?? cfg.image.defaultScheduler ?? 'normal')),
+    denoise: numberIn('denoise', 0.30, 0.01, 1),
+    guideSize: Math.round(numberIn('guideSize', 768, 256, 1536)),
+    confidence: numberIn('confidence', 0.45, 0.01, 1),
+    maxFaces: Math.round(numberIn('maxFaces', 4, 0, 20)),
+    contextPad: numberIn('contextPad', 0.25, 0, 1),
+    maskExpand: numberIn('maskExpand', 0.05, 0, 0.5),
+    maskFeather: numberIn('maskFeather', 0.04, 0, 0.3),
+    minFacePx: Math.round(numberIn('minFacePx', 24, 8, 512)),
+    upscaleModel: String(pick('upscaleModel', '')),
+    sharpenAmount: numberIn('sharpenAmount', 0.6, 0, 3),
+    sharpenSigma: numberIn('sharpenSigma', 1.0, 0.2, 4)
+  };
+}
+
 // ── LoRA 目录（ComfyUI 的 models/loras）──
 const loraDir = path.join(root, 'ComfyUI', 'ComfyUI', 'models', 'loras');
 fs.mkdirSync(loraDir, { recursive: true });
@@ -696,7 +775,14 @@ async function handleRequest(req, res) {
         if (odd.length) console.warn(`[generate] 以下 LoRA 可能不是 Anima 训练的，效果可能异常：${odd.map((x) => x.name).join(', ')}`);
       }
 
-      console.log(`[generate] model=${model.key} ${model.unet ? `unet=${model.unet} clip=${model.clip} vae=${model.vae}` : `file=${model.file}`} sampler=${opts.sampler ?? '-'}/${opts.scheduler ?? '-'} steps=${opts.steps ?? '-'} cfg=${opts.cfg ?? '-'} hires=${!!opts.hiresFix} scale=${opts.hiresScale ?? '-'} upscale=${opts.hiresUpscaleModel ?? '默认'} denoise=${opts.refineDenoise ?? '默认'} maxPixels=${opts.maxPixels ?? '默认'}`);
+      // ── 脸部修复（默认开）：最终输出前检测脸部并局部重绘；body.faceDetailer=false 可单次关闭 ──
+      opts.faceDetailer = resolveFaceDetailer(model, opts, body.faceDetailer);
+      if (opts.faceDetailer) {
+        const f = opts.faceDetailer;
+        console.log(`[generate] 脸部修复：开 model=${model.key} denoise=${f.denoise} sharpen=${f.sharpenAmount} steps=${f.steps} sampler=${f.sampler}/${f.scheduler} cfg=${f.cfg} guide=${f.guideSize} maxFaces=${f.maxFaces}`);
+      }
+
+      console.log(`[generate] model=${model.key} ${model.unet ? `unet=${model.unet} clip=${model.clip} vae=${model.vae}` : `file=${model.file}`} sampler=${opts.sampler ?? '-'}/${opts.scheduler ?? '-'} steps=${opts.steps ?? '-'} cfg=${opts.cfg ?? '-'} hires=${!!opts.hiresFix} scale=${opts.hiresScale ?? '-'} upscale=${opts.hiresUpscaleModel ?? '默认'} denoise=${opts.refineDenoise ?? '默认'} maxPixels=${opts.maxPixels ?? '默认'} facefix=${opts.faceDetailer ? `on(denoise=${opts.faceDetailer.denoise},sharpen=${opts.faceDetailer.sharpenAmount})` : 'off'}`);
 
       const imgs = await generateImage(opts);
 
@@ -763,6 +849,7 @@ async function handleRequest(req, res) {
       || models.find((m) => m.key === cfg.image.defaultModel)
       || models[0]
       || {};
+    const fd = resolveFaceDetailer(model, { cfg: model.cfg, sampler: model.sampler, scheduler: model.scheduler }, undefined);
     jsonResponse(res, 200, {
       ok: true,
       model: model.key || '',
@@ -774,7 +861,10 @@ async function handleRequest(req, res) {
       steps: model.steps ?? cfg.image.defaultSteps ?? 26,
       cfg: model.cfg ?? cfg.image.defaultCfg ?? 5.2,
       width: cfg.image.defaultWidth ?? 1360,
-      height: cfg.image.defaultHeight ?? 768
+      height: cfg.image.defaultHeight ?? 768,
+      faceDetailer: fd
+        ? { enabled: true, denoise: fd.denoise, sharpenAmount: fd.sharpenAmount, steps: fd.steps, guideSize: fd.guideSize, maxFaces: fd.maxFaces }
+        : { enabled: false }
     });
     return;
   }

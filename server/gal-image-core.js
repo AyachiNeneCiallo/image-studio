@@ -555,6 +555,49 @@ export function buildLoaderNodes({ ckpt, unet, clip, clipType, vae, vaeName } = 
 }
 
 /**
+ * 脸部修复节点（2027-01-01）：接在最终 VAEDecode 与 SaveImage 之间。
+ * ComfyUI 侧的 ImageStudioFaceDetailer（源码 server/comfy_nodes/image_studio_face_detailer）
+ * 完成检测→裁切放大→用同一 MODEL/VAE/正负条件低 denoise 重绘→锐化补偿→羽化贴回。
+ * 三套底模共用，采样参数由 /api/generate 按底模档位给。纯构图函数，导出供回归测试。
+ */
+export function buildFaceDetailerNode(promptObj, nodeIdx, { image, model, vae, positive, negative, settings = {}, seed = 0, upscaleModel = null } = {}) {
+  const num = (value, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const s = settings || {};
+  const id = String(nodeIdx);
+  promptObj[id] = {
+    class_type: 'ImageStudioFaceDetailer',
+    inputs: {
+      image,
+      model,
+      vae,
+      positive,
+      negative,
+      detector: String(s.detector || 'face_yolov8m.pt'),
+      seed: Math.trunc(num(seed, 0)),
+      steps: Math.trunc(num(s.steps, 24)),
+      cfg: num(s.cfg, 5.2),
+      sampler_name: String(s.sampler || s.sampler_name || 'euler'),
+      scheduler: String(s.scheduler || 'normal'),
+      denoise: num(s.denoise, 0.30),
+      guide_size: Math.trunc(num(s.guideSize ?? s.guide_size, 768)),
+      confidence: num(s.confidence, 0.45),
+      max_faces: Math.trunc(num(s.maxFaces ?? s.max_faces, 4)),
+      context_pad: num(s.contextPad ?? s.context_pad, 0.25),
+      mask_expand: num(s.maskExpand ?? s.mask_expand, 0.05),
+      mask_feather: num(s.maskFeather ?? s.mask_feather, 0.04),
+      min_face_px: Math.trunc(num(s.minFacePx ?? s.min_face_px, 24)),
+      sharpen_amount: num(s.sharpenAmount ?? s.sharpen_amount, 0.6),
+      sharpen_sigma: num(s.sharpenSigma ?? s.sharpen_sigma, 1.0),
+      ...(upscaleModel ? { upscale_model: upscaleModel } : {})
+    }
+  };
+  return { ref: [id, 0], nodeIdx: nodeIdx + 1 };
+}
+
+/**
  * 生成一张或多张图。
  * @param {object} opts
  *   prompt      用户正面提示词（必填）
@@ -587,7 +630,8 @@ async function generateImageInner(opts = {}, genId = 0) {
     hiresMode = DEFAULT_HIRES_MODE, hiresUpscaleModel = DEFAULT_HIRES_UPSCALE_MODEL,
     refineDenoise: refineDenoiseOpt, refineSteps: refineStepsOpt,
     maxPixels: maxPixelsOpt,
-    handLora = '', handLoraStr = 0.7
+    handLora = '', handLoraStr = 0.7,
+    faceDetailer = null
   } = opts;
 
   // 正面提示词：extraPrompt 已由调用方组装完整（角色基础+服装+用户描述），
@@ -897,7 +941,19 @@ async function generateImageInner(opts = {}, genId = 0) {
     });
   }
 
-  // VAEDecode + SaveImage（逐张）：一张一条链，保证每张都落盘
+  // 脸部修复可选的裁切预放大模型（4x-UltraSharp 等）：整批共用一个 loader。
+  let faceUpscaleRef = null;
+  if (faceDetailer?.enabled === true && faceDetailer.upscaleModel) {
+    const loaderNode = String(nodeIdx);
+    promptObj[loaderNode] = {
+      inputs: { model_name: String(faceDetailer.upscaleModel) },
+      class_type: 'UpscaleModelLoader'
+    };
+    faceUpscaleRef = [loaderNode, 0];
+    nodeIdx++;
+  }
+
+  // VAEDecode → [可选 ImageStudioFaceDetailer] → SaveImage（逐张）：一张一条链，保证每张都落盘
   for (const ref of finalLatentRefs) {
     const decodeNode = String(nodeIdx);
     promptObj[decodeNode] = {
@@ -906,8 +962,25 @@ async function generateImageInner(opts = {}, genId = 0) {
     };
     nodeIdx++;
 
+    let outputImageRef = [decodeNode, 0];
+    if (faceDetailer?.enabled === true) {
+      // 只修最终输出：普通档与高清档、WAI/NoobAI/Anima 都走这里；复用当前已挂 LoRA 的模型和 VAE。
+      const fixed = buildFaceDetailerNode(promptObj, nodeIdx, {
+        image: outputImageRef,
+        model: modelOut,
+        vae: vaeOut,
+        positive: [posNode, 0],
+        negative: [negNode, 0],
+        settings: faceDetailer,
+        seed: randSeed,
+        upscaleModel: faceUpscaleRef
+      });
+      outputImageRef = fixed.ref;
+      nodeIdx = fixed.nodeIdx;
+    }
+
     promptObj[String(nodeIdx)] = {
-      inputs: { filename_prefix: 'qq-bridge', images: [decodeNode, 0] },
+      inputs: { filename_prefix: 'qq-bridge', images: outputImageRef },
       class_type: 'SaveImage'
     };
     nodeIdx++;

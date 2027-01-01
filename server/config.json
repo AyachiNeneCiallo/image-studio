@@ -66,6 +66,36 @@
     "timeoutPerImageMs": 45000,
     "timeoutPerHiresMs": 120000,
     "maxBatch": 2,
+    "faceDetailer": {
+      "enabled": true,
+      "detector": "face_yolov8m.pt",
+      "steps": 24,
+      "denoise": 0.30,
+      "guideSize": 768,
+      "confidence": 0.45,
+      "maxFaces": 4,
+      "contextPad": 0.25,
+      "maskExpand": 0.05,
+      "maskFeather": 0.04,
+      "minFacePx": 24,
+      "upscaleModel": "4x-UltraSharp.pth",
+      "sharpenAmount": 0.6,
+      "sharpenSigma": 1.0,
+      "models": {
+        "wai": {
+          "denoise": 0.30,
+          "sharpenAmount": 0.6
+        },
+        "noobai": {
+          "denoise": 0.30,
+          "sharpenAmount": 0.6
+        },
+        "anima": {
+          "denoise": 0.20,
+          "sharpenAmount": 0.6
+        }
+      }
+    },
     "cooldownMs": 15000,
     "globalCooldownMs": 15000,
     "defaultCount": 1,
