@@ -116,6 +116,10 @@ function resolveFaceDetailer(model, opts, requested) {
     if (!Number.isFinite(value)) value = fallback;
     return Math.min(max, Math.max(min, value));
   };
+  // 旧版 config.json 没有 faceDetailer 段时也给出验收过的分底模兜底：
+  // Anima 重绘更轻（0.20），SDXL 两套 0.30；预放大默认沿用高清放大模型，避免漏掉导致脸被洗软。
+  const fallbackDenoise = (model?.key === 'anima' || model?.family === 'anima') ? 0.20 : 0.30;
+  const fallbackUpscale = cfg.image.hiresUpscaleModel || '4x-UltraSharp.pth';
   return {
     enabled: true,
     detector: String(pick('detector', 'face_yolov8m.pt')),
@@ -123,7 +127,7 @@ function resolveFaceDetailer(model, opts, requested) {
     cfg: numberIn('cfg', Number(opts.cfg ?? model?.cfg ?? cfg.image.defaultCfg ?? 5.2), 0, 30),
     sampler: String(pick('sampler', opts.sampler ?? model?.sampler ?? cfg.image.defaultSampler ?? 'euler')),
     scheduler: String(pick('scheduler', opts.scheduler ?? model?.scheduler ?? cfg.image.defaultScheduler ?? 'normal')),
-    denoise: numberIn('denoise', 0.30, 0.01, 1),
+    denoise: numberIn('denoise', fallbackDenoise, 0.01, 1),
     guideSize: Math.round(numberIn('guideSize', 768, 256, 1536)),
     confidence: numberIn('confidence', 0.45, 0.01, 1),
     maxFaces: Math.round(numberIn('maxFaces', 4, 0, 20)),
@@ -131,7 +135,7 @@ function resolveFaceDetailer(model, opts, requested) {
     maskExpand: numberIn('maskExpand', 0.05, 0, 0.5),
     maskFeather: numberIn('maskFeather', 0.04, 0, 0.3),
     minFacePx: Math.round(numberIn('minFacePx', 24, 8, 512)),
-    upscaleModel: String(pick('upscaleModel', '')),
+    upscaleModel: String(pick('upscaleModel', fallbackUpscale)),
     sharpenAmount: numberIn('sharpenAmount', 0.6, 0, 3),
     sharpenSigma: numberIn('sharpenSigma', 1.0, 0.2, 4)
   };

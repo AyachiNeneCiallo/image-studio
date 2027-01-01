@@ -41,6 +41,7 @@ const html = fs.readFileSync(path.join(root, 'web', 'index.html'), 'utf8');
 const nodeSrc = fs.readFileSync(path.join(root, 'server', 'comfy_nodes', 'image_studio_face_detailer', '__init__.py'), 'utf8');
 check('core: 最终输出前接脸部节点（普通档/高清档都经过）', /VAEDecode → \[可选 ImageStudioFaceDetailer\] → SaveImage/.test(core) && /faceDetailer\?\.enabled === true/.test(core));
 check('backend: 启动自动同步节点 + /api/generate 解析 faceDetailer', /ensureFaceDetailerNodeInstalled\(\);/.test(index) && /resolveFaceDetailer\(model, opts, body\.faceDetailer\)/.test(index));
+check('backend: 旧配置无 faceDetailer 段时兜底 Anima 0.20 / 其余 0.30 + 预放大', /fallbackDenoise = \(model\?\.key === 'anima' \|\| model\?\.family === 'anima'\) \? 0\.20 : 0\.30/.test(index) && /fallbackUpscale = cfg\.image\.hiresUpscaleModel \|\| '4x-UltraSharp\.pth'/.test(index));
 check('backend: /api/defaults 返回脸部修复默认值', /faceDetailer: fd\s*\?/.test(index));
 check('frontend: 有默认勾选的开关并随请求发送', /id="faceDetailer" checked/.test(html) && /faceDetailer: document\.getElementById\('faceDetailer'\)\.checked/.test(html));
 check('node: 自建节点类与映射存在', /class ImageStudioFaceDetailer/.test(nodeSrc) && /NODE_CLASS_MAPPINGS = \{"ImageStudioFaceDetailer"/.test(nodeSrc));
